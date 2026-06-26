@@ -1,0 +1,361 @@
+import Foundation
+import Observation
+
+/// Owns all subscription streaming connections and the shared message history.
+/// Each active subscription runs a background task that streams the ntfy
+/// newline-delimited JSON endpoint, reconnecting with exponential backoff on
+/// failure. New messages are appended to `messages` (newest first) and surfaced
+/// via `onMessage`.
+@MainActor
+@Observable
+final class SubscriptionManager {
+    /// Persisted subscriptions (also the binding source for the UI).
+    private(set) var subscriptions: [Subscription] = []
+    /// Message history, newest first.
+    private(set) var messages: [NtfyMessage] = []
+    /// Per-subscription runtime connection status (keyed by subscription id).
+    private(set) var statuses: [String: ConnectionStatus] = [:]
+    /// Per-subscription last error text (keyed by subscription id).
+    private(set) var lastErrors: [String: String] = [:]
+
+    /// Raised on the main actor for each new "message" event.
+    @ObservationIgnored var onMessage: ((NtfyMessage) -> Void)?
+    /// Supplies saved credentials for fallback auth resolution.
+    @ObservationIgnored var credentialsProvider: () -> [ServerCredential] = { [] }
+
+    @ObservationIgnored private let persistence: PersistenceService
+    @ObservationIgnored private var streamTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var seenMessageIds: Set<String> = []
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var maxHistory = 1000
+
+    private let streamSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 300       // keepalives (~45s) reset this
+        config.timeoutIntervalForResource = .infinity
+        config.waitsForConnectivity = true
+        return URLSession(configuration: config)
+    }()
+    private let publishSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config)
+    }()
+
+    init(persistence: PersistenceService) {
+        self.persistence = persistence
+    }
+
+    /// Loads persisted state and starts streaming all active subscriptions.
+    func initialize(maxHistory: Int) {
+        self.maxHistory = max(50, maxHistory)
+        subscriptions = persistence.loadSubscriptions()
+        messages = persistence.loadMessages()
+        seenMessageIds = Set(messages.map(\.id).filter { !$0.isEmpty })
+        startAll()
+    }
+
+    func updateMaxHistory(_ value: Int) {
+        maxHistory = max(50, value)
+        trimHistory()
+    }
+
+    func status(for sub: Subscription) -> ConnectionStatus { statuses[sub.id] ?? .disconnected }
+
+    // MARK: - Subscription lifecycle
+
+    func addSubscription(_ sub: Subscription) {
+        subscriptions.append(sub)
+        saveSubscriptions()
+        start(sub)
+    }
+
+    func removeSubscription(_ sub: Subscription) {
+        stop(sub)
+        subscriptions.removeAll { $0.id == sub.id }
+        statuses[sub.id] = nil
+        lastErrors[sub.id] = nil
+        saveSubscriptions()
+    }
+
+    /// Replaces a subscription's config and restarts its stream.
+    func applyEdit(_ sub: Subscription) {
+        stop(sub)
+        if let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) {
+            subscriptions[idx] = sub
+        }
+        saveSubscriptions()
+        start(sub)
+    }
+
+    /// Toggles per-topic mute. Muted topics still stream and record history.
+    func setMuted(_ sub: Subscription, _ muted: Bool) {
+        guard let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) else { return }
+        subscriptions[idx].isMuted = muted
+        saveSubscriptions()
+    }
+
+    /// Updates the display label override for a subscription.
+    func setLabel(_ sub: Subscription, _ label: String?) {
+        guard let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) else { return }
+        subscriptions[idx].label = label
+        saveSubscriptions()
+    }
+
+    func saveSubscriptions() {
+        let snapshot = subscriptions
+        Task.detached { [persistence] in persistence.saveSubscriptions(snapshot) }
+    }
+
+    func startAll() { for sub in subscriptions { start(sub) } }
+
+    func stopAll() {
+        for task in streamTasks.values { task.cancel() }
+        streamTasks.removeAll()
+    }
+
+    private func start(_ sub: Subscription) {
+        guard !sub.topic.isEmpty, streamTasks[sub.id] == nil else { return }
+        let id = sub.id
+        streamTasks[id] = Task { [weak self] in
+            await self?.streamLoop(subId: id)
+        }
+    }
+
+    private func stop(_ sub: Subscription) {
+        streamTasks[sub.id]?.cancel()
+        streamTasks[sub.id] = nil
+        setStatus(sub.id, .disconnected, nil)
+    }
+
+    // MARK: - Streaming
+
+    private func streamLoop(subId: String) async {
+        var attempt = 0
+        var sinceUnix: Int64?
+
+        while !Task.isCancelled {
+            guard let sub = subscriptions.first(where: { $0.id == subId }) else { break }
+            setStatus(subId, .connecting, nil)
+            do {
+                try await streamOnce(sub: sub, sinceUnix: sinceUnix) { sinceUnix = $0 }
+                attempt = 0  // clean end of stream — reconnect promptly
+            } catch is CancellationError {
+                break
+            } catch {
+                setStatus(subId, .error, error.localizedDescription)
+            }
+
+            if Task.isCancelled { break }
+
+            attempt = min(attempt + 1, 6)
+            let delaySeconds = min(30, Int(pow(2.0, Double(attempt))))
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+            } catch {
+                break
+            }
+        }
+        setStatus(subId, .disconnected, nil)
+    }
+
+    private func streamOnce(sub: Subscription, sinceUnix: Int64?, recordTimestamp: (Int64) -> Void) async throws {
+        let base = sub.serverUrl.hasSuffix("/") ? String(sub.serverUrl.dropLast()) : sub.serverUrl
+        let encodedTopic = sub.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sub.topic
+        var urlString = "\(base)/\(encodedTopic)/json"
+        if let since = sinceUnix { urlString += "?since=\(since)" }
+        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+
+        var request = URLRequest(url: url)
+        if let auth = sub.authorizationHeader() ?? resolveCredentialHeader(sub.serverUrl) {
+            request.setValue(auth, forHTTPHeaderField: "Authorization")
+        }
+
+        let (bytes, response) = try await streamSession.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NtfyError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+
+        for try await line in bytes.lines {
+            if Task.isCancelled { break }
+            if line.isEmpty { continue }
+            guard let data = line.data(using: .utf8),
+                  var msg = try? JSONDecoder().decode(NtfyMessage.self, from: data) else { continue }
+
+            switch msg.event {
+            case "open":
+                setStatus(sub.id, .connected, nil)
+            case "message":
+                if msg.time > 0 { recordTimestamp(msg.time + 1) }
+                msg.serverUrl = sub.serverUrl
+                handleMessage(msg)
+            default:
+                break  // keepalive, poll_request, etc.
+            }
+        }
+    }
+
+    private func handleMessage(_ msg: NtfyMessage) {
+        if !msg.id.isEmpty {
+            guard seenMessageIds.insert(msg.id).inserted else { return } // duplicate
+        }
+        messages.insert(msg, at: 0)
+        trimHistory()
+        onMessage?(msg)
+        debouncedSaveMessages()
+    }
+
+    private func trimHistory() {
+        while messages.count > maxHistory {
+            let removed = messages.removeLast()
+            seenMessageIds.remove(removed.id)
+        }
+    }
+
+    /// Removes only the messages belonging to a specific server+topic.
+    func clearMessages(serverUrl: String, topic: String) {
+        messages.removeAll { m in
+            let match = m.topic == topic && ServerCredential.sameServer(m.serverUrl, serverUrl)
+            if match { seenMessageIds.remove(m.id) }
+            return match
+        }
+        debouncedSaveMessages()
+    }
+
+    func deleteMessage(_ message: NtfyMessage) {
+        if let idx = messages.firstIndex(of: message) {
+            seenMessageIds.remove(message.id)
+            messages.remove(at: idx)
+            debouncedSaveMessages()
+        }
+    }
+
+    func clearHistory() {
+        messages.removeAll()
+        seenMessageIds.removeAll()
+        debouncedSaveMessages()
+    }
+
+    /// Schedules a history write 1.5s after the last message; latest call wins.
+    private func debouncedSaveMessages() {
+        saveTask?.cancel()
+        let snapshot = messages
+        saveTask = Task { [persistence] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Task.isCancelled { return }
+            await Task.detached { persistence.saveMessages(snapshot) }.value
+        }
+    }
+
+    /// Persists the current message history immediately (e.g. on shutdown).
+    func flushMessages() {
+        persistence.saveMessages(messages)
+    }
+
+    private func setStatus(_ subId: String, _ status: ConnectionStatus, _ error: String?) {
+        statuses[subId] = status
+        lastErrors[subId] = error
+    }
+
+    // MARK: - Publishing
+
+    /// Publishes a message with the full set of ntfy options. With a local file
+    /// the request is a PUT (file as body); otherwise a POST with the message text.
+    func publish(_ o: PublishOptions) async -> (success: Bool, error: String?) {
+        let base = o.serverUrl.hasSuffix("/") ? String(o.serverUrl.dropLast()) : o.serverUrl
+        let encodedTopic = o.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? o.topic
+        guard let url = URL(string: "\(base)/\(encodedTopic)") else { return (false, "Invalid server URL.") }
+
+        let uploadingFile: Bool
+        var fileData: Data?
+        if let path = o.localFilePath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+            fileData = try? Data(contentsOf: URL(fileURLWithPath: path))
+            uploadingFile = fileData != nil
+        } else {
+            uploadingFile = false
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = uploadingFile ? "PUT" : "POST"
+
+        func header(_ name: String, _ value: String?) {
+            if let value, !value.trimmingCharacters(in: .whitespaces).isEmpty {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+        }
+
+        if uploadingFile, let data = fileData {
+            request.httpBody = data
+            let fname = (o.filename?.isEmpty == false ? o.filename : (o.localFilePath as NSString?)?.lastPathComponent)
+            header("Filename", fname)
+            if !o.message.isEmpty { header("Message", o.message) }
+        } else {
+            request.httpBody = o.message.data(using: .utf8)
+            if o.markdown {
+                request.setValue("text/markdown", forHTTPHeaderField: "Content-Type")
+            }
+        }
+
+        header("Title", o.title)
+        if o.priority >= 1, o.priority <= 5, o.priority != 3 {
+            request.setValue(String(o.priority), forHTTPHeaderField: "Priority")
+        }
+        header("Tags", o.tags)
+        if o.markdown { request.setValue("yes", forHTTPHeaderField: "Markdown") }
+        header("Click", o.click)
+        header("Attach", o.attachUrl)
+        if !uploadingFile { header("Filename", o.filename) }
+        header("Email", o.email)
+        header("Delay", o.delay)
+        header("Icon", o.icon)
+        header("Actions", o.actions)
+
+        let auth = buildAuthorizationHeader(mode: o.authMode, token: o.token ?? "",
+                                            username: o.username ?? "", password: o.password ?? "")
+            ?? resolveCredentialHeader(o.serverUrl)
+        if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
+
+        do {
+            let (data, response) = try await publishSession.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return (false, "No response.") }
+            if (200..<300).contains(http.statusCode) { return (true, nil) }
+            let body = String(data: data, encoding: .utf8) ?? ""
+            return (false, "HTTP \(http.statusCode): \(truncate(body, 200))")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    /// Convenience publish that resolves auth from a matching subscription.
+    func publishQuick(serverUrl: String, topic: String, message: String,
+                      title: String? = nil, priority: Int = 3, tags: String? = nil) async {
+        let match = subscriptions.first {
+            ServerCredential.sameServer($0.serverUrl, serverUrl) && $0.topic == topic
+        }
+        _ = await publish(PublishOptions(
+            serverUrl: serverUrl, topic: topic, message: message,
+            title: title, priority: priority, tags: tags,
+            authMode: match?.authMode ?? .none,
+            token: match?.token, username: match?.username, password: match?.password))
+    }
+
+    private func resolveCredentialHeader(_ serverUrl: String) -> String? {
+        for c in credentialsProvider() where ServerCredential.sameServer(c.serverUrl, serverUrl) {
+            if let header = c.authorizationHeader() { return header }
+        }
+        return nil
+    }
+
+    private func truncate(_ s: String, _ max: Int) -> String {
+        s.count <= max ? s : String(s.prefix(max)) + "…"
+    }
+}
+
+private enum NtfyError: LocalizedError {
+    case http(Int)
+    var errorDescription: String? {
+        switch self {
+        case .http(let code): return "HTTP \(code)"
+        }
+    }
+}
