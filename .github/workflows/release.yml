@@ -28,8 +28,8 @@ permissions:
 
 env:
   TEAM_ID: P4WW9KPTZJ
-  SCHEME: NtfyDesktop
-  PROJECT: NtfyDesktop.xcodeproj
+  SCHEME: Notidesk
+  PROJECT: Notidesk.xcodeproj
 
 jobs:
   release:

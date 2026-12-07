@@ -17,8 +17,8 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1A0000000000000000000A05"
                BuildableName = "Notidesk.app"
-               BlueprintName = "NtfyDesktop"
-               ReferencedContainer = "container:NtfyDesktop.xcodeproj">
+               BlueprintName = "Notidesk"
+               ReferencedContainer = "container:Notidesk.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -47,8 +47,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000A05"
             BuildableName = "Notidesk.app"
-            BlueprintName = "NtfyDesktop"
-            ReferencedContainer = "container:NtfyDesktop.xcodeproj">
+            BlueprintName = "Notidesk"
+            ReferencedContainer = "container:Notidesk.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -64,8 +64,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000A05"
             BuildableName = "Notidesk.app"
-            BlueprintName = "NtfyDesktop"
-            ReferencedContainer = "container:NtfyDesktop.xcodeproj">
+            BlueprintName = "Notidesk"
+            ReferencedContainer = "container:Notidesk.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

@@ -21,7 +21,7 @@ final class PersistenceService: @unchecked Sendable {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first ?? FileManager.default.temporaryDirectory
-        let bundleId = Bundle.main.bundleIdentifier ?? "com.onatakduman.ntfy"
+        let bundleId = Bundle.main.bundleIdentifier ?? "com.onatakduman.notidesk"
         folder = base.appendingPathComponent(bundleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }

@@ -16,7 +16,7 @@
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = 1A0000000000000000000A05 /* NtfyDesktop */;
+			target = 1A0000000000000000000A05 /* Notidesk */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -54,9 +54,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		1A0000000000000000000A05 /* NtfyDesktop */ = {
+		1A0000000000000000000A05 /* Notidesk */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 1A0000000000000000000B02 /* Build configuration list for PBXNativeTarget "NtfyDesktop" */;
+			buildConfigurationList = 1A0000000000000000000B02 /* Build configuration list for PBXNativeTarget "Notidesk" */;
 			buildPhases = (
 				1A0000000000000000000A07 /* Sources */,
 				1A0000000000000000000A08 /* Frameworks */,
@@ -69,8 +69,8 @@
 			fileSystemSynchronizedGroups = (
 				1A0000000000000000000A06 /* NtfyDesktop */,
 			);
-			name = NtfyDesktop;
-			productName = NtfyDesktop;
+			name = Notidesk;
+			productName = Notidesk;
 			productReference = 1A0000000000000000000A04 /* Notidesk.app */;
 			productType = "com.apple.product-type.application";
 		};
@@ -89,7 +89,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 1A0000000000000000000B01 /* Build configuration list for PBXProject "NtfyDesktop" */;
+			buildConfigurationList = 1A0000000000000000000B01 /* Build configuration list for PBXProject "Notidesk" */;
 			compatibilityVersion = "Xcode 15.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -103,7 +103,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				1A0000000000000000000A05 /* NtfyDesktop */,
+				1A0000000000000000000A05 /* Notidesk */,
 			);
 		};
 /* End PBXProject section */
@@ -269,7 +269,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.onatakduman.ntfy;
+				PRODUCT_BUNDLE_IDENTIFIER = com.onatakduman.notidesk;
 				PRODUCT_NAME = Notidesk;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -296,7 +296,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.onatakduman.ntfy;
+				PRODUCT_BUNDLE_IDENTIFIER = com.onatakduman.notidesk;
 				PRODUCT_NAME = Notidesk;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -306,7 +306,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		1A0000000000000000000B01 /* Build configuration list for PBXProject "NtfyDesktop" */ = {
+		1A0000000000000000000B01 /* Build configuration list for PBXProject "Notidesk" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A0000000000000000000B03 /* Debug */,
@@ -315,7 +315,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		1A0000000000000000000B02 /* Build configuration list for PBXNativeTarget "NtfyDesktop" */ = {
+		1A0000000000000000000B02 /* Build configuration list for PBXNativeTarget "Notidesk" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A0000000000000000000B05 /* Debug */,

@@ -43,7 +43,7 @@ ntfy project.
    ```
 2. Open the project and run:
    ```sh
-   open NtfyDesktop.xcodeproj
+   open Notidesk.xcodeproj
    ```
    Then press **⌘R**. On first build, pick a signing team (or "Sign to Run Locally"
    / ad-hoc) under *Signing & Capabilities* — macOS notifications require the app to
@@ -51,7 +51,7 @@ ntfy project.
 
 To build from the command line once Xcode is installed:
 ```sh
-xcodebuild -project NtfyDesktop.xcodeproj -scheme NtfyDesktop -configuration Debug build
+xcodebuild -project Notidesk.xcodeproj -scheme Notidesk -configuration Debug build
 ```
 
 ## Project layout

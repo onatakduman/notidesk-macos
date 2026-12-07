@@ -11,10 +11,10 @@ issues or logs.
 
 | What | Value |
 |---|---|
-| Bundle ID | `com.onatakduman.ntfy` (cannot change on the App Store record) |
+| Bundle ID | `com.onatakduman.notidesk` (cannot change on the App Store record) |
 | App Store name | **Notidesk for Mac** ("Notidesk" alone is taken on the App Store) |
 | On-device name | Notidesk (`PRODUCT_NAME`, `CFBundleDisplayName`) |
-| Apple ID (record) | 6784746039 |
+| Apple ID (record) | 6844025660 |
 | Team | `P4WW9KPTZJ` |
 
 Distribution: Mac App Store **and** a notarized Developer ID DMG. Both builds are
@@ -36,14 +36,14 @@ payments outside In-App Purchase in the App Store build.
 ## Fixing something
 
 1. Reproduce first; the Windows app is the behavioral reference.
-2. Build: `xcodebuild -project NtfyDesktop.xcodeproj -scheme NtfyDesktop -configuration Debug build`.
+2. Build: `xcodebuild -project Notidesk.xcodeproj -scheme Notidesk -configuration Debug build`.
    Keep 0 errors and 0 warnings.
 3. Verify in the running app with real ntfy traffic
    (`curl -d hi ntfy.sh/<test-topic>`): a message arrives, messages sent while the app was
    closed show up after launch, and messages sent from the app itself don't notify.
-   - The sandbox container (`~/Library/Containers/com.onatakduman.ntfy`) is not writable
+   - The sandbox container (`~/Library/Containers/com.onatakduman.notidesk`) is not writable
      from a shell. To seed test data, build once with `CODE_SIGN_ENTITLEMENTS=` (no
-     sandbox); the app then uses `~/Library/Application Support/com.onatakduman.ntfy`.
+     sandbox); the app then uses `~/Library/Application Support/com.onatakduman.notidesk`.
      Delete that folder afterwards.
 4. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
    `Claude-Session` trailers.
