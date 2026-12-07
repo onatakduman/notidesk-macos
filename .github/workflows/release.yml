@@ -166,6 +166,9 @@ jobs:
           dmg="dist/Notidesk-${VERSION}.dmg"
           hdiutil create -volname "Notidesk" -srcfolder "$RUNNER_TEMP/dmgroot" \
             -fs HFS+ -format UDZO -ov "$dmg"
+          # Sign the disk image too, so Gatekeeper can check it before mounting.
+          codesign --sign "Developer ID Application" --timestamp \
+            --keychain "$SIGNING_KEYCHAIN" "$dmg"
           xcrun notarytool submit "$dmg" \
             --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
             --wait --timeout 30m
