@@ -1,0 +1,169 @@
+name: Release
+
+# Tag vX.Y.Z on main to ship a release:
+#   - App Store build uploaded to App Store Connect (appears in TestFlight;
+#     submitting it for review is done in App Store Connect).
+#   - Developer ID build, notarized, as a DMG on a GitHub Release.
+# Run it by hand (workflow_dispatch) to check signing and notarization
+# without uploading or releasing anything.
+#
+# Signing uses Xcode's cloud-managed certificates through an App Store Connect
+# API key (Admin role, with access to the cloud-managed Developer ID
+# certificate). No certificate files are stored in the repository or secrets.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build (no upload, no release)'
+        required: true
+        default: '0.0.1'
+
+permissions:
+  contents: write
+
+env:
+  TEAM_ID: P4WW9KPTZJ
+  SCHEME: NtfyDesktop
+  PROJECT: NtfyDesktop.xcodeproj
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+
+      - name: Resolve version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+          else
+            version="${{ inputs.version }}"
+            echo "PUBLISH=false" >> "$GITHUB_ENV"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must be MAJOR.MINOR.PATCH, got '$version'"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          if [ -z "$ASC_KEY_P8" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ]; then
+            echo "Missing ASC_KEY_P8 / ASC_KEY_ID / ASC_ISSUER_ID secrets"; exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          chmod 600 "$key"
+          {
+            echo "ASC_KEY_PATH=$key"
+            echo "ASC_KEY_ID=$ASC_KEY_ID"
+            echo "ASC_ISSUER_ID=$ASC_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Archive
+        run: |
+          # Ad-hoc signed archive; the export step re-signs it with the
+          # cloud-managed distribution certificate for each channel.
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -archivePath "$RUNNER_TEMP/Notidesk.xcarchive" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            archive
+
+      - name: Export for App Store
+        run: |
+          destination=export
+          [ "$PUBLISH" = "true" ] && destination=upload
+          cat > "$RUNNER_TEMP/appstore.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>$destination</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Notidesk.xcarchive" \
+            -exportPath "$RUNNER_TEMP/appstore" \
+            -exportOptionsPlist "$RUNNER_TEMP/appstore.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Export for direct download (Developer ID)
+        run: |
+          cat > "$RUNNER_TEMP/devid.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>developer-id</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Notidesk.xcarchive" \
+            -exportPath "$RUNNER_TEMP/devid" \
+            -exportOptionsPlist "$RUNNER_TEMP/devid.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          codesign --verify --deep --strict "$RUNNER_TEMP/devid/Notidesk.app"
+
+      - name: Build, notarize and staple DMG
+        run: |
+          mkdir -p dist "$RUNNER_TEMP/dmgroot"
+          cp -R "$RUNNER_TEMP/devid/Notidesk.app" "$RUNNER_TEMP/dmgroot/"
+          ln -s /Applications "$RUNNER_TEMP/dmgroot/Applications"
+          dmg="dist/Notidesk-${VERSION}.dmg"
+          hdiutil create -volname "Notidesk" -srcfolder "$RUNNER_TEMP/dmgroot" \
+            -fs HFS+ -format UDZO -ov "$dmg"
+          xcrun notarytool submit "$dmg" \
+            --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature -v "$dmg"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+
+      - name: Keep DMG as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notidesk-${{ env.VERSION }}
+          path: dist/*.dmg
+
+      - name: Create GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${VERSION}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$DMG" --clobber
+          else
+            gh release create "$tag" "$DMG" --title "Notidesk ${VERSION}" --generate-notes
+          fi
+
+      - name: Remove API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

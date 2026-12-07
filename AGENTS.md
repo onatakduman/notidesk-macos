@@ -1,0 +1,72 @@
+# AGENTS.md
+
+Guide for coding agents working on **Notidesk for macOS**, a native SwiftUI client for
+[ntfy](https://ntfy.sh). It is the Mac sibling of the Windows app
+(`../ntfy-desktop-windows`, Microsoft Store) and ships under the same Notidesk brand.
+
+Never write secrets, tokens, private hostnames or personal data into files, commits,
+issues or logs.
+
+## Identity (fixed by App Store Connect)
+
+| What | Value |
+|---|---|
+| Bundle ID | `com.onatakduman.ntfy` (cannot change on the App Store record) |
+| App Store name | **Notidesk for Mac** ("Notidesk" alone is taken on the App Store) |
+| On-device name | Notidesk (`PRODUCT_NAME`, `CFBundleDisplayName`) |
+| Apple ID (record) | 6784746039 |
+| Team | `P4WW9KPTZJ` |
+
+Distribution: Mac App Store **and** a notarized Developer ID DMG. Both builds are
+sandboxed (`NtfyDesktop/NtfyDesktop.entitlements`). Nothing may unlock features or take
+payments outside In-App Purchase in the App Store build.
+
+## Layout
+
+| Path | What lives there |
+|---|---|
+| `NtfyDesktop/NtfyDesktopApp.swift` | `@main`, main window, menu-bar extra |
+| `NtfyDesktop/State/AppState.swift` | `@Observable` coordinator: selection, unread counts, settings |
+| `NtfyDesktop/Services/SubscriptionManager.swift` | ntfy streaming, `since=<id>` catch-up, own-message filter, publishing |
+| `NtfyDesktop/Services/NotificationService.swift` | `UserNotifications`, action routing |
+| `NtfyDesktop/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
+| `NtfyDesktop/Views/` | SwiftUI views and sheets |
+| `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release |
+
+## Fixing something
+
+1. Reproduce first; the Windows app is the behavioral reference.
+2. Build: `xcodebuild -project NtfyDesktop.xcodeproj -scheme NtfyDesktop -configuration Debug build`.
+   Keep 0 errors and 0 warnings.
+3. Verify in the running app with real ntfy traffic
+   (`curl -d hi ntfy.sh/<test-topic>`): a message arrives, messages sent while the app was
+   closed show up after launch, and messages sent from the app itself don't notify.
+   - The sandbox container (`~/Library/Containers/com.onatakduman.ntfy`) is not writable
+     from a shell. To seed test data, build once with `CODE_SIGN_ENTITLEMENTS=` (no
+     sandbox); the app then uses `~/Library/Application Support/com.onatakduman.ntfy`.
+     Delete that folder afterwards.
+4. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
+   `Claude-Session` trailers.
+
+## Publishing a release
+
+**Only publish when the user asks.**
+
+1. `main` contains the changes and is pushed.
+2. Optional dry run (no upload, no release): run the Release workflow by hand
+   (`gh workflow run release.yml -f version=1.0.0`).
+3. Tag and push: `git tag -a v1.0.1 -m "Notidesk 1.0.1" && git push origin v1.0.1`.
+4. Watch: `gh run list --workflow release.yml --limit 1`, then `gh run watch <id> --exit-status`.
+5. The build appears in App Store Connect → TestFlight after processing. Submitting it for
+   review (release notes, "Add for Review") is done by the user in App Store Connect.
+
+The build number is the workflow run number, so reruns of a failed run reuse it; if the
+App Store upload already succeeded, start a new run (new tag or dispatch) instead.
+
+### Credentials
+
+Repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` hold an App Store Connect
+API key (Admin role, with access to the cloud-managed Developer ID certificate). Signing
+uses Xcode's cloud-managed certificates, so no `.p12` exists anywhere. Agents never read,
+print or type the key; the user sets it with
+`gh secret set ASC_KEY_P8 --repo onatakduman/ntfy-desktop-macos < AuthKey_XXXX.p8`.
