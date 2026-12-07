@@ -7,9 +7,11 @@ name: Release
 # Run it by hand (workflow_dispatch) to check signing and notarization
 # without uploading or releasing anything.
 #
-# Signing uses Xcode's cloud-managed certificates through an App Store Connect
-# API key (Admin role, with access to the cloud-managed Developer ID
-# certificate). No certificate files are stored in the repository or secrets.
+# App Store signing uses Xcode's cloud-managed certificates through an App
+# Store Connect API key (Admin role). Apple doesn't let API keys use the
+# cloud-managed Developer ID certificate, so the Developer ID build is signed
+# with a Developer ID Application certificate stored as a password-protected
+# .p12 in secrets and imported into a throwaway keychain for the run.
 
 on:
   push:
@@ -75,6 +77,32 @@ jobs:
             echo "ASC_ISSUER_ID=$ASC_ISSUER_ID"
           } >> "$GITHUB_ENV"
 
+      - name: Import Developer ID certificate
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          if [ -z "$DEVELOPER_ID_P12" ] || [ -z "$DEVELOPER_ID_P12_PASSWORD" ]; then
+            echo "Missing DEVELOPER_ID_P12 / DEVELOPER_ID_P12_PASSWORD secrets"; exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          p12="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" \
+            -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$p12"
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application" \
+            || { echo "No Developer ID Application identity in DEVELOPER_ID_P12"; exit 1; }
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
       - name: Archive
         run: |
           # Ad-hoc signed archive; the export step re-signs it with the
@@ -116,19 +144,19 @@ jobs:
           <plist version="1.0"><dict>
             <key>method</key><string>developer-id</string>
             <key>destination</key><string>export</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Developer ID Application</string>
             <key>teamID</key><string>$TEAM_ID</string>
           </dict></plist>
           EOF
+          # Manual signing with the imported certificate; the app's
+          # entitlements (sandbox, network client) need no provisioning profile.
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Notidesk.xcarchive" \
             -exportPath "$RUNNER_TEMP/devid" \
-            -exportOptionsPlist "$RUNNER_TEMP/devid.plist" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            -exportOptionsPlist "$RUNNER_TEMP/devid.plist"
           codesign --verify --deep --strict "$RUNNER_TEMP/devid/Notidesk.app"
+          codesign -dv "$RUNNER_TEMP/devid/Notidesk.app" 2>&1 | grep -E "Authority=Developer ID Application|flags=.*runtime"
 
       - name: Build, notarize and staple DMG
         run: |
@@ -164,6 +192,10 @@ jobs:
             gh release create "$tag" "$DMG" --title "Notidesk ${VERSION}" --generate-notes
           fi
 
-      - name: Remove API key
+      - name: Remove API key and signing keychain
         if: always()
-        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+        run: |
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/developer-id.p12"
+          if [ -n "$SIGNING_KEYCHAIN" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN" || true
+          fi

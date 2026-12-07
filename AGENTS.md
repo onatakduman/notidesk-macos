@@ -65,8 +65,17 @@ App Store upload already succeeded, start a new run (new tag or dispatch) instea
 
 ### Credentials
 
-Repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` hold an App Store Connect
-API key (Admin role, with access to the cloud-managed Developer ID certificate). Signing
-uses Xcode's cloud-managed certificates, so no `.p12` exists anywhere. Agents never read,
-print or type the key; the user sets it with
-`gh secret set ASC_KEY_P8 --repo onatakduman/ntfy-desktop-macos < AuthKey_XXXX.p8`.
+Agents never read, print or type any of these values; the user sets them with `gh secret set`.
+
+- `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`: App Store Connect team API key
+  "Notidesk - Mac Release". It **must have the Admin role**: with Developer, cloud signing
+  fails with `Cloud signing permission error`. A key's role can't be changed; create a new
+  key instead. Used for App Store signing/upload and for notarization.
+- `DEVELOPER_ID_P12` (base64 of a password-protected `.p12`) and `DEVELOPER_ID_P12_PASSWORD`:
+  the Developer ID Application certificate and private key for the DMG. API keys can't use
+  the cloud-managed Developer ID certificate (same `Cloud signing permission error`, even with
+  Admin), so this one is a regular certificate. The workflow imports it into a throwaway
+  keychain and deletes it at the end. To replace it: Xcode → Settings → Accounts → Manage
+  Certificates → + → Developer ID Application, export it from Keychain Access as `.p12`, then
+  `base64 -i cert.p12 | gh secret set DEVELOPER_ID_P12 --repo onatakduman/ntfy-desktop-macos`
+  and `gh secret set DEVELOPER_ID_P12_PASSWORD --repo onatakduman/ntfy-desktop-macos`.
