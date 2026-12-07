@@ -94,8 +94,8 @@ final class AppState {
     }
 
     var windowTitle: String {
-        if let sub = selectedSubscription { return "\(sub.displayLabel) — ntfy" }
-        return "ntfy"
+        if let sub = selectedSubscription { return "\(sub.displayLabel) — Notidesk" }
+        return "Notidesk"
     }
 
     func unread(for sub: Subscription) -> Int { unreadCounts[sub.id] ?? 0 }
@@ -114,8 +114,8 @@ final class AppState {
         Task {
             await manager.publishQuick(
                 serverUrl: sub.serverUrl, topic: sub.topic,
-                message: "This is a test notification sent from ntfy Desktop.",
-                title: "Test", priority: 3, tags: "white_check_mark")
+                message: "This is a test notification sent from Notidesk.",
+                title: "Test", priority: 3, tags: "white_check_mark", own: false)
         }
     }
 

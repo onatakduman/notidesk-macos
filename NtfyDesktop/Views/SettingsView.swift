@@ -99,7 +99,7 @@ struct SettingsView: View {
 
             Section {
                 HStack {
-                    Text("ntfy Desktop").fontWeight(.medium)
+                    Text("Notidesk").fontWeight(.medium)
                     Spacer()
                     Text("Version \(appVersion)").foregroundStyle(.secondary)
                 }

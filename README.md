@@ -1,4 +1,4 @@
-# ntfy desktop (macOS)
+# Notidesk — ntfy desktop client for macOS
 
 A native macOS desktop client for [ntfy](https://ntfy.sh) — subscribe to topics,
 receive native macOS notifications, and publish messages. Built with SwiftUI, the
@@ -6,7 +6,11 @@ Observation framework (`@Observable`), and `UserNotifications`. It's a menu-bar
 app (no Dock icon) with a full window for browsing topics and history.
 
 This is a native Swift port of the WinUI 3 Windows client (`../ntfy-desktop-windows`),
-with feature parity plus working `http` action buttons.
+with feature parity plus working `http` action buttons. It ships under the same
+Notidesk brand as the Windows app.
+
+Notidesk is an independent, third-party client and is not affiliated with the
+ntfy project.
 
 ## Features
 

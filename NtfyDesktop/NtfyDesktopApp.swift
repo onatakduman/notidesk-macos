@@ -8,7 +8,7 @@ struct NtfyDesktopApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        Window("ntfy", id: "main") {
+        Window("Notidesk", id: "main") {
             ContentView()
                 .environment(app)
                 .preferredColorScheme(app.colorScheme)
@@ -26,19 +26,19 @@ struct NtfyDesktopApp: App {
         .defaultSize(width: 1100, height: 760)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About ntfy Desktop") {
+                Button("About Notidesk") {
                     NSApp.orderFrontStandardAboutPanel(nil)
                 }
             }
         }
 
-        MenuBarExtra("ntfy", image: "MenuBarIcon") {
-            Button("Open ntfy") {
+        MenuBarExtra("Notidesk", image: "MenuBarIcon") {
+            Button("Open Notidesk") {
                 NSApp.activate(ignoringOtherApps: true)
                 openMainWindow()
             }
             Divider()
-            Button("Quit ntfy") {
+            Button("Quit Notidesk") {
                 app.shutdown()
                 NSApplication.shared.terminate(nil)
             }

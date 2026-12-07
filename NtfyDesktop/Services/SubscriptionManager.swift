@@ -18,7 +18,8 @@ final class SubscriptionManager {
     /// Per-subscription last error text (keyed by subscription id).
     private(set) var lastErrors: [String: String] = [:]
 
-    /// Raised on the main actor for each new "message" event.
+    /// Raised on the main actor for each new "message" event that this app did
+    /// not publish itself (own messages are recorded in history only).
     @ObservationIgnored var onMessage: ((NtfyMessage) -> Void)?
     /// Supplies saved credentials for fallback auth resolution.
     @ObservationIgnored var credentialsProvider: () -> [ServerCredential] = { [] }
@@ -28,6 +29,16 @@ final class SubscriptionManager {
     @ObservationIgnored private var seenMessageIds: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var maxHistory = 1000
+
+    // Own-message filter. Messages this app publishes are recorded in history but
+    // don't notify. The stream copy can arrive before or after the publish
+    // response, so while a publish to a topic is in flight its incoming messages
+    // are held until the response names the new message id (or a timeout passes).
+    private static let ownMessageHoldSeconds: UInt64 = 10
+    private static let maxRememberedOwnIds = 500
+    @ObservationIgnored private var ownMessageIds: Set<String> = []
+    @ObservationIgnored private var pendingPublishes: [String: Int] = [:]
+    @ObservationIgnored private var heldMessages: [NtfyMessage] = []
 
     private let streamSession: URLSession = {
         let config = URLSessionConfiguration.default
@@ -132,13 +143,17 @@ final class SubscriptionManager {
 
     private func streamLoop(subId: String) async {
         var attempt = 0
-        var sinceUnix: Int64?
+        // Resume after the newest message we already have for this topic, so
+        // messages published while the app was closed or offline are fetched.
+        var sinceId: String? = subscriptions.first(where: { $0.id == subId }).flatMap { sub in
+            messages.first { $0.topic == sub.topic && ServerCredential.sameServer($0.serverUrl, sub.serverUrl) && !$0.id.isEmpty }?.id
+        }
 
         while !Task.isCancelled {
             guard let sub = subscriptions.first(where: { $0.id == subId }) else { break }
             setStatus(subId, .connecting, nil)
             do {
-                try await streamOnce(sub: sub, sinceUnix: sinceUnix) { sinceUnix = $0 }
+                try await streamOnce(sub: sub, sinceId: sinceId) { sinceId = $0 }
                 attempt = 0  // clean end of stream — reconnect promptly
             } catch is CancellationError {
                 break
@@ -159,11 +174,13 @@ final class SubscriptionManager {
         setStatus(subId, .disconnected, nil)
     }
 
-    private func streamOnce(sub: Subscription, sinceUnix: Int64?, recordTimestamp: (Int64) -> Void) async throws {
+    private func streamOnce(sub: Subscription, sinceId: String?, recordId: (String) -> Void) async throws {
         let base = sub.serverUrl.hasSuffix("/") ? String(sub.serverUrl.dropLast()) : sub.serverUrl
         let encodedTopic = sub.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sub.topic
         var urlString = "\(base)/\(encodedTopic)/json"
-        if let since = sinceUnix { urlString += "?since=\(since)" }
+        if let since = sinceId, let enc = since.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+            urlString += "?since=\(enc)"
+        }
         guard let url = URL(string: urlString) else { throw URLError(.badURL) }
 
         var request = URLRequest(url: url)
@@ -186,7 +203,7 @@ final class SubscriptionManager {
             case "open":
                 setStatus(sub.id, .connected, nil)
             case "message":
-                if msg.time > 0 { recordTimestamp(msg.time + 1) }
+                if !msg.id.isEmpty { recordId(msg.id) }
                 msg.serverUrl = sub.serverUrl
                 handleMessage(msg)
             default:
@@ -199,10 +216,62 @@ final class SubscriptionManager {
         if !msg.id.isEmpty {
             guard seenMessageIds.insert(msg.id).inserted else { return } // duplicate
         }
+        if !msg.id.isEmpty, ownMessageIds.remove(msg.id) != nil {
+            record(msg, notify: false)
+        } else if pendingPublishes[publishKey(msg.serverUrl, msg.topic), default: 0] > 0 {
+            heldMessages.append(msg)
+            let id = msg.id
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.ownMessageHoldSeconds * 1_000_000_000)
+                self?.releaseHeld { $0.id == id }
+            }
+        } else {
+            record(msg, notify: true)
+        }
+    }
+
+    private func record(_ msg: NtfyMessage, notify: Bool) {
         messages.insert(msg, at: 0)
         trimHistory()
-        onMessage?(msg)
+        if notify { onMessage?(msg) }
         debouncedSaveMessages()
+    }
+
+    /// Records held messages matching `predicate` as regular (notifying) messages.
+    private func releaseHeld(where predicate: (NtfyMessage) -> Bool) {
+        let release = heldMessages.filter(predicate)
+        guard !release.isEmpty else { return }
+        heldMessages.removeAll(where: predicate)
+        for m in release { record(m, notify: true) }
+    }
+
+    private func publishKey(_ serverUrl: String, _ topic: String) -> String {
+        var s = serverUrl.lowercased()
+        while s.hasSuffix("/") { s.removeLast() }
+        return s + "|" + topic
+    }
+
+    private func beginOwnPublish(_ key: String) {
+        pendingPublishes[key, default: 0] += 1
+    }
+
+    /// Marks the published message as own (or remembers its id if the stream copy
+    /// hasn't arrived yet), then releases other held messages once no publish to
+    /// the topic is in flight.
+    private func endOwnPublish(_ key: String, messageId: String?) {
+        let remaining = max(0, pendingPublishes[key, default: 1] - 1)
+        pendingPublishes[key] = remaining == 0 ? nil : remaining
+        if let id = messageId, !id.isEmpty {
+            if let idx = heldMessages.firstIndex(where: { $0.id == id }) {
+                record(heldMessages.remove(at: idx), notify: false)
+            } else if !seenMessageIds.contains(id) {
+                if ownMessageIds.count >= Self.maxRememberedOwnIds { ownMessageIds.removeAll() }
+                ownMessageIds.insert(id)
+            }
+        }
+        if remaining == 0 {
+            releaseHeld { self.publishKey($0.serverUrl, $0.topic) == key }
+        }
     }
 
     private func trimHistory() {
@@ -261,7 +330,9 @@ final class SubscriptionManager {
 
     /// Publishes a message with the full set of ntfy options. With a local file
     /// the request is a PUT (file as body); otherwise a POST with the message text.
-    func publish(_ o: PublishOptions) async -> (success: Bool, error: String?) {
+    /// With `own` (the default) the published message is recorded without a
+    /// notification; pass false for messages that should notify (test messages).
+    func publish(_ o: PublishOptions, own: Bool = true) async -> (success: Bool, error: String?) {
         let base = o.serverUrl.hasSuffix("/") ? String(o.serverUrl.dropLast()) : o.serverUrl
         let encodedTopic = o.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? o.topic
         guard let url = URL(string: "\(base)/\(encodedTopic)") else { return (false, "Invalid server URL.") }
@@ -315,10 +386,18 @@ final class SubscriptionManager {
             ?? resolveCredentialHeader(o.serverUrl)
         if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
 
+        let key = publishKey(o.serverUrl, o.topic)
+        if own { beginOwnPublish(key) }
+        var publishedId: String?
+        defer { if own { endOwnPublish(key, messageId: publishedId) } }
+
         do {
             let (data, response) = try await publishSession.data(for: request)
             guard let http = response as? HTTPURLResponse else { return (false, "No response.") }
-            if (200..<300).contains(http.statusCode) { return (true, nil) }
+            if (200..<300).contains(http.statusCode) {
+                publishedId = (try? JSONDecoder().decode(NtfyMessage.self, from: data))?.id
+                return (true, nil)
+            }
             let body = String(data: data, encoding: .utf8) ?? ""
             return (false, "HTTP \(http.statusCode): \(truncate(body, 200))")
         } catch {
@@ -328,7 +407,8 @@ final class SubscriptionManager {
 
     /// Convenience publish that resolves auth from a matching subscription.
     func publishQuick(serverUrl: String, topic: String, message: String,
-                      title: String? = nil, priority: Int = 3, tags: String? = nil) async {
+                      title: String? = nil, priority: Int = 3, tags: String? = nil,
+                      own: Bool = true) async {
         let match = subscriptions.first {
             ServerCredential.sameServer($0.serverUrl, serverUrl) && $0.topic == topic
         }
@@ -336,7 +416,7 @@ final class SubscriptionManager {
             serverUrl: serverUrl, topic: topic, message: message,
             title: title, priority: priority, tags: tags,
             authMode: match?.authMode ?? .none,
-            token: match?.token, username: match?.username, password: match?.password))
+            token: match?.token, username: match?.username, password: match?.password), own: own)
     }
 
     private func resolveCredentialHeader(_ serverUrl: String) -> String? {
