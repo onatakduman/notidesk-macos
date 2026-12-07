@@ -17,6 +17,7 @@ final class AppState {
     @ObservationIgnored let persistence: PersistenceService
     let manager: SubscriptionManager
     @ObservationIgnored let notifications: NotificationService
+    let supporter = SupporterStore()
 
     var settings: AppSettings
     var selection: NavSelection = .all
@@ -37,6 +38,10 @@ final class AppState {
         notifications.register()
         manager.initialize(maxHistory: settings.maxHistory)
         LoginItemService.setEnabled(settings.launchAtLogin)
+        #if DEBUG
+        // Screenshot/testing aid: `-NotideskShowSettings YES` opens Settings at launch.
+        if UserDefaults.standard.bool(forKey: "NotideskShowSettings") { showSettings = true }
+        #endif
     }
 
     // MARK: - Incoming messages

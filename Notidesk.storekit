@@ -1,0 +1,42 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+
+    ]
+  },
+  "identifier" : "6C3B7B4E-2E5A-4C0E-9B8F-0D7A1E3F5A21",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : false,
+      "internalID" : "6844216179",
+      "localizations" : [
+        {
+          "description" : "Support development. Every feature stays free.",
+          "displayName" : "Notidesk Supporter",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.onatakduman.notidesk.supporter",
+      "referenceName" : "Notidesk Supporter",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6844025660",
+    "_developerTeamID" : "P4WW9KPTZJ",
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

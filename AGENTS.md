@@ -31,6 +31,8 @@ payments outside In-App Purchase in the App Store build.
 | `NtfyDesktop/Services/NotificationService.swift` | `UserNotifications`, action routing |
 | `NtfyDesktop/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
 | `NtfyDesktop/Views/` | SwiftUI views and sheets |
+| `NtfyDesktop/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
+| `Notidesk.storekit` | Local StoreKit test configuration, used by the shared scheme when you run from Xcode |
 | `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release |
 
 ## Fixing something
@@ -45,6 +47,10 @@ payments outside In-App Purchase in the App Store build.
      from a shell. To seed test data, build once with `CODE_SIGN_ENTITLEMENTS=` (no
      sandbox); the app then uses `~/Library/Application Support/com.onatakduman.notidesk`.
      Delete that folder afterwards.
+   - To test the Supporter purchase, run from Xcode (the scheme uses `Notidesk.storekit`; no
+     real payment). The scheme also has two disabled launch arguments,
+     `-NotideskShowSettings YES` and `-NotideskScrollToSupport YES` (Debug builds only), that
+     open Settings and scroll to the Supporter section for screenshots.
 4. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
    `Claude-Session` trailers.
 

@@ -14,6 +14,20 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                #if DEBUG
+                .task {
+                    // Screenshot/testing aid: `-NotideskScrollToSupport YES`.
+                    guard UserDefaults.standard.bool(forKey: "NotideskScrollToSupport") else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    proxy.scrollTo("support", anchor: .bottom)
+                }
+                #endif
+        }
+    }
+
+    private var form: some View {
         Form {
             Section("General") {
                 TextField("Default server URL", text: bind(\.defaultServerUrl))
@@ -97,6 +111,10 @@ struct SettingsView: View {
                 } label: { Label("Add user", systemImage: "plus") }
             }
 
+            if app.supporter.isSupporter || app.supporter.isAvailable {
+                SupporterSection(store: app.supporter).id("support")
+            }
+
             Section {
                 HStack {
                     Text("Notidesk").fontWeight(.medium)
@@ -122,5 +140,52 @@ struct SettingsView: View {
             get: { app.settings.minNotificationPriority },
             set: { newValue in app.updateSettings { $0.minNotificationPriority = newValue } }
         )
+    }
+}
+
+/// "Support Notidesk": the optional one-time Supporter purchase. Nothing is locked
+/// behind it; buyers see a thank-you badge instead of the offer.
+private struct SupporterSection: View {
+    let store: SupporterStore
+
+    var body: some View {
+        Section("Support Notidesk") {
+            if store.isSupporter {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Notidesk Supporter").fontWeight(.medium)
+                        Text("Thank you for supporting Notidesk!")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "heart.fill").foregroundStyle(.pink)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Every feature in Notidesk is free. If it's useful to you, "
+                         + "a one-time purchase supports its development.")
+                    Text("Supporters get a thank-you badge here. Nothing else changes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button {
+                        Task { await store.purchase() }
+                    } label: {
+                        Label("Become a Supporter – \(store.product?.displayPrice ?? "")",
+                              systemImage: "heart")
+                    }
+                    .disabled(store.isPurchasing || store.product == nil)
+                    if store.isPurchasing { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Restore Purchases") {
+                        Task { await store.restore() }
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+            if let message = store.errorMessage {
+                Text(message).font(.caption).foregroundStyle(.red)
+            }
+        }
     }
 }
