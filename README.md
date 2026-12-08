@@ -56,13 +56,13 @@ xcodebuild -project Notidesk.xcodeproj -scheme Notidesk -configuration Debug bui
 
 ## Project layout
 
-- `NtfyDesktop/Models/` — data models (subscriptions, messages, settings, credentials)
-- `NtfyDesktop/Services/` — streaming manager, notifications, persistence, login item,
+- `Notidesk/Models/` — data models (subscriptions, messages, settings, credentials)
+- `Notidesk/Services/` — streaming manager, notifications, persistence, login item,
   action runner
-- `NtfyDesktop/State/` — `AppState` coordinator (`@Observable`)
-- `NtfyDesktop/Views/` — SwiftUI views, sheets, and the settings page
-- `NtfyDesktop/Assets.xcassets/` — app icon (teal `#338574` ntfy bell) and accent color
-- `NtfyDesktop/Info.plist` — `LSUIElement` (menu-bar app) and ATS (allows `http://`
+- `Notidesk/State/` — `AppState` coordinator (`@Observable`)
+- `Notidesk/Views/` — SwiftUI views, sheets, and the settings page
+- `Notidesk/Assets.xcassets/` — app icon (teal `#338574` ntfy bell) and accent color
+- `Notidesk/Info.plist` — `LSUIElement` (menu-bar app) and ATS (allows `http://`
   self-hosted servers)
 
 ## Architecture notes

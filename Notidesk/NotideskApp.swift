@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 @main
-struct NtfyDesktopApp: App {
+struct NotideskApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var app = AppState()
 

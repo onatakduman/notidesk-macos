@@ -18,24 +18,24 @@ issues or logs.
 | Team | `P4WW9KPTZJ` |
 
 Distribution: Mac App Store **and** a notarized Developer ID DMG. Both builds are
-sandboxed (`NtfyDesktop/NtfyDesktop.entitlements`). Nothing may unlock features or take
+sandboxed (`Notidesk/Notidesk.entitlements`). Nothing may unlock features or take
 payments outside In-App Purchase in the App Store build.
 
 ## Layout
 
 | Path | What lives there |
 |---|---|
-| `NtfyDesktop/NtfyDesktopApp.swift` | `@main`, main window, menu-bar extra |
-| `NtfyDesktop/State/AppState.swift` | `@Observable` coordinator: selection, unread counts, settings |
-| `NtfyDesktop/Services/SubscriptionManager.swift` | ntfy streaming, `since=<lastMessageId>` catch-up, reconnect on wake/network change, own-message filter, publishing |
-| `NtfyDesktop/Services/NotificationService.swift` | `UserNotifications`: permission state, sounds, image attachments, action buttons, click routing |
-| `NtfyDesktop/Services/ActionRunner.swift` | ntfy action buttons (`view`, `http`, `copy`) |
-| `NtfyDesktop/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About |
-| `NtfyDesktop/Views/MessageText.swift` | Markdown rendering for message bodies |
-| `NtfyDesktop/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |
-| `NtfyDesktop/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
-| `NtfyDesktop/Views/` | SwiftUI views and sheets |
-| `NtfyDesktop/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
+| `Notidesk/NotideskApp.swift` | `@main`, main window, menu-bar extra |
+| `Notidesk/State/AppState.swift` | `@Observable` coordinator: selection, unread counts, settings |
+| `Notidesk/Services/SubscriptionManager.swift` | ntfy streaming, `since=<lastMessageId>` catch-up, reconnect on wake/network change, own-message filter, publishing |
+| `Notidesk/Services/NotificationService.swift` | `UserNotifications`: permission state, sounds, image attachments, action buttons, click routing |
+| `Notidesk/Services/ActionRunner.swift` | ntfy action buttons (`view`, `http`, `copy`) |
+| `Notidesk/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About |
+| `Notidesk/Views/MessageText.swift` | Markdown rendering for message bodies |
+| `Notidesk/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |
+| `Notidesk/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
+| `Notidesk/Views/` | SwiftUI views and sheets |
+| `Notidesk/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
 | `Notidesk.storekit` | Local StoreKit test configuration, used by the shared scheme when you run from Xcode |
 | `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release; manual run with `testflight=true` → TestFlight only |
 
@@ -61,7 +61,7 @@ payments outside In-App Purchase in the App Store build.
    - If notifications don't show, check Settings › Notifications first: it shows whether
      macOS allows them. `/usr/bin/log show --predicate 'process == "Notidesk"'` lists
      `Adding notification request` lines (in zsh, plain `log` is a shell builtin).
-4. The UI is in English and Turkish (`NtfyDesktop/Localizable.xcstrings`). Every new
+4. The UI is in English and Turkish (`Notidesk/Localizable.xcstrings`). Every new
    user-facing string needs a Turkish entry: literals in `Text`, `Button`, `Label` etc. are
    picked up automatically; text kept in a `String` must use `String(localized:)`. Building
    with `xcodebuild` doesn't update the catalog, so add the entries by hand (or open the
