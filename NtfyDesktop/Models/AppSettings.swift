@@ -18,6 +18,8 @@ struct AppSettings: Codable {
     var notificationSound: String = "Default"
     /// Sound for high and urgent priority messages; empty uses `notificationSound`.
     var highPrioritySound: String = ""
+    /// Sounds the user imported; their keys are `custom:<file>`.
+    var customSounds: [CustomSound] = []
     /// Only raise a notification for messages with priority >= this value (1-5).
     var minNotificationPriority: Int = 1
     /// Start ntfy automatically when the user logs in.
@@ -43,6 +45,7 @@ struct AppSettings: Codable {
         theme = try c.decodeIfPresent(String.self, forKey: .theme) ?? "Default"
         notificationSound = try c.decodeIfPresent(String.self, forKey: .notificationSound) ?? "Default"
         highPrioritySound = try c.decodeIfPresent(String.self, forKey: .highPrioritySound) ?? ""
+        customSounds = try c.decodeIfPresent([CustomSound].self, forKey: .customSounds) ?? []
         minNotificationPriority = try c.decodeIfPresent(Int.self, forKey: .minNotificationPriority) ?? 1
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         newestFirst = try c.decodeIfPresent(Bool.self, forKey: .newestFirst) ?? true

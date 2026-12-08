@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,), laid out as standard macOS preference tabs.
 struct SettingsView: View {
@@ -91,6 +92,8 @@ private struct GeneralSettings: View {
 
 private struct NotificationSettings: View {
     @Environment(AppState.self) private var app
+    @State private var importing = false
+    @State private var importError: String?
 
     var body: some View {
         Form {
@@ -110,9 +113,7 @@ private struct NotificationSettings: View {
                 .disabled(!app.settings.notificationsEnabled)
                 HStack {
                     Picker("Sound", selection: settingBinding(app, \.notificationSound)) {
-                        ForEach(NotificationService.sounds, id: \.key) { entry in
-                            Text(entry.label).tag(entry.key)
-                        }
+                        soundOptions
                     }
                     Button {
                         app.notifications.previewSound(app.settings.notificationSound)
@@ -125,9 +126,7 @@ private struct NotificationSettings: View {
                     Picker("High priority sound", selection: settingBinding(app, \.highPrioritySound)) {
                         Text("Same as above").tag("")
                         Divider()
-                        ForEach(NotificationService.sounds, id: \.key) { entry in
-                            Text(entry.label).tag(entry.key)
-                        }
+                        soundOptions
                     }
                     Button {
                         app.notifications.previewSound(app.settings.soundKey(forPriority: 4))
@@ -141,6 +140,36 @@ private struct NotificationSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                ForEach(app.settings.customSounds) { sound in
+                    HStack {
+                        Label(sound.name, systemImage: "waveform")
+                        Spacer()
+                        Button {
+                            app.notifications.previewSound(sound.key)
+                        } label: { Image(systemName: "play.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Play sound")
+                        Button {
+                            app.removeCustomSound(sound)
+                        } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .help("Remove sound")
+                    }
+                }
+                HStack {
+                    Button("Add Sound…") { importing = true }
+                    Spacer()
+                }
+                if let importError {
+                    Text(importError).font(.caption).foregroundStyle(.red)
+                }
+            } header: {
+                Text("Custom sounds")
+            } footer: {
+                Text("Any audio file up to 30 seconds. Added sounds appear in the sound menus above.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 HStack {
                     Button("Send Test Notification") {
                         app.notifications.sendTest(soundKey: app.settings.notificationSound)
@@ -151,6 +180,26 @@ private struct NotificationSettings: View {
             }
         }
         .formStyle(.grouped)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
+            importError = nil
+            do {
+                try app.addCustomSound(from: try result.get())
+            } catch {
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder private var soundOptions: some View {
+        ForEach(NotificationService.sounds, id: \.key) { entry in
+            Text(entry.label).tag(entry.key)
+        }
+        if !app.settings.customSounds.isEmpty {
+            Divider()
+            ForEach(app.settings.customSounds) { sound in
+                Text(sound.name).tag(sound.key)
+            }
+        }
     }
 }
 

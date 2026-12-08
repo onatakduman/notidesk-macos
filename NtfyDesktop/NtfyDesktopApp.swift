@@ -58,6 +58,11 @@ private struct AppCommands: Commands {
                 app.activeSheet = .publish
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+            Divider()
+            Button("Connect an Agent…") {
+                ShowMainWindow.shared.action?()
+                app.activeSheet = .connectAgent(nil)
+            }
         }
     }
 }

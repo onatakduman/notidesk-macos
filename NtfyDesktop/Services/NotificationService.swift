@@ -28,6 +28,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         ("Silent", String(localized: "Silent"), nil),
     ]
 
+    /// Sounds the user imported, kept in sync by AppState.
+    var customSounds: [CustomSound] = []
+
+    private func customSound(for key: String?) -> CustomSound? {
+        guard let key, key.hasPrefix("custom:") else { return nil }
+        return customSounds.first { $0.key == key }
+    }
+
     static func soundEntry(for key: String?) -> (key: String, label: String, file: String?) {
         sounds.first { $0.key.caseInsensitiveCompare(key ?? "") == .orderedSame } ?? sounds[0]
     }
@@ -188,6 +196,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// directly, so the chosen one is copied to the container's Library/Sounds
     /// folder, where `UNNotificationSound(named:)` looks.
     private func sound(for key: String?) -> UNNotificationSound? {
+        if let custom = customSound(for: key) {
+            guard FileManager.default.fileExists(atPath: SoundLibrary.url(for: custom).path) else { return .default }
+            return UNNotificationSound(named: UNNotificationSoundName(custom.fileName))
+        }
+        if key?.hasPrefix("custom:") == true { return .default }  // removed sound
         let entry = Self.soundEntry(for: key)
         guard let file = entry.file else { return nil }
         let name = "\(file).aiff"
@@ -262,6 +275,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// Plays the preview sound for a key (Settings ▶ button).
     func previewSound(_ key: String?) {
+        if let custom = customSound(for: key) {
+            NSSound(contentsOf: SoundLibrary.url(for: custom), byReference: true)?.play()
+            return
+        }
         let entry = Self.soundEntry(for: key)
         guard let file = entry.file, let sound = NSSound(named: NSSound.Name(file)) else { return }
         sound.stop()

@@ -140,6 +140,66 @@
         }
       }
     },
+    "Add Sound…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ses Ekle…"
+          }
+        }
+      }
+    },
+    "Add this line to ~/.codex/config.toml, above any [section]. You get a notification each time Codex finishes a turn.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu satırı ~/.codex/config.toml dosyasına, herhangi bir [bölüm] başlığının üstüne ekleyin. Codex her turu bitirdiğinde bildirim alırsınız."
+          }
+        }
+      }
+    },
+    "Add this to ~/.claude/settings.json. If the file already has a \"hooks\" section, add the Stop and Notification entries to it. You get a notification when Claude finishes or needs your input.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunu ~/.claude/settings.json dosyasına ekleyin. Dosyada zaten bir \"hooks\" bölümü varsa Stop ve Notification girdilerini onun içine ekleyin. Claude işi bitirdiğinde veya sizden yanıt beklediğinde bildirim alırsınız."
+          }
+        }
+      }
+    },
+    "Agent": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent"
+          }
+        }
+      }
+    },
+    "Agent test": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent denemesi"
+          }
+        }
+      }
+    },
+    "Agents": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent'lar"
+          }
+        }
+      }
+    },
     "All messages": {
       "localizations": {
         "tr": {
@@ -176,6 +236,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ayrıca e-posta gönder"
+          }
+        }
+      }
+    },
+    "Any audio file up to 30 seconds. Added sounds appear in the sound menus above.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 saniyeye kadar herhangi bir ses dosyası. Eklenen sesler yukarıdaki ses menülerinde görünür."
           }
         }
       }
@@ -360,6 +430,16 @@
         }
       }
     },
+    "Coding agents and scripts can notify you here when they finish or need you.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kodlama agent'ları ve betikler, işleri bittiğinde veya size ihtiyaç duyduklarında size buradan haber verebilir."
+          }
+        }
+      }
+    },
     "Color": {
       "localizations": {
         "tr": {
@@ -376,6 +456,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Renk %@"
+          }
+        }
+      }
+    },
+    "Connect an Agent": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent Bağla"
+          }
+        }
+      }
+    },
+    "Connect an Agent…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent Bağla…"
           }
         }
       }
@@ -426,6 +526,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bağlantı hatası: %@"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalandı"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyala"
           }
         }
       }
@@ -526,6 +646,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dosya kaydedilemedi: %@"
+          }
+        }
+      }
+    },
+    "Custom sounds": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Özel sesler"
           }
         }
       }
@@ -636,6 +766,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Görünen ad"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitti"
           }
         }
       }
@@ -1586,6 +1726,16 @@
         }
       }
     },
+    "Other": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diğer"
+          }
+        }
+      }
+    },
     "Other server…": {
       "localizations": {
         "tr": {
@@ -1776,6 +1926,16 @@
         }
       }
     },
+    "Remove sound": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesi kaldır"
+          }
+        }
+      }
+    },
     "Required": {
       "localizations": {
         "tr": {
@@ -1816,6 +1976,16 @@
         }
       }
     },
+    "Run this at the end of a script or long command, for example: make build; curl …": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunu bir betiğin veya uzun bir komutun sonunda çalıştırın, örneğin: make build; curl …"
+          }
+        }
+      }
+    },
     "Same as above": {
       "localizations": {
         "tr": {
@@ -1852,6 +2022,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mesajlarda ara"
+          }
+        }
+      }
+    },
+    "Send Test": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneme Gönder"
           }
         }
       }
@@ -2086,6 +2266,16 @@
         }
       }
     },
+    "Test sent. It should arrive in a moment.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneme gönderildi. Birazdan gelmeli."
+          }
+        }
+      }
+    },
     "Thank you for supporting Notidesk!": {
       "localizations": {
         "tr": {
@@ -2146,12 +2336,42 @@
         }
       }
     },
+    "The setup includes your sign-in for this server. Keep it private.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kurulum, bu sunucudaki oturum bilgilerinizi içerir. Kimseyle paylaşmayın."
+          }
+        }
+      }
+    },
+    "The sound is %lld seconds long. Notification sounds can be at most 30 seconds.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ses %lld saniye uzunluğunda. Bildirim sesleri en fazla 30 saniye olabilir."
+          }
+        }
+      }
+    },
     "There's already an account for this server.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Bu sunucu için zaten bir hesap var."
+          }
+        }
+      }
+    },
+    "This file isn't an audio file Notidesk can read.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu dosya Notidesk'in okuyabileceği bir ses dosyası değil."
           }
         }
       }
@@ -2172,6 +2392,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Konularınızdan gelen mesajlar böyle görünecek."
+          }
+        }
+      }
+    },
+    "This is how your agent's notifications will look.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent'ınızın bildirimleri böyle görünecek."
           }
         }
       }

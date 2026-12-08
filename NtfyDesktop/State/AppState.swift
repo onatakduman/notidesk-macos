@@ -8,12 +8,14 @@ enum ActiveSheet: Identifiable {
     case subscribe
     case editSubscription(Subscription)
     case publish
+    case connectAgent(Subscription?)
 
     var id: String {
         switch self {
         case .subscribe: return "subscribe"
         case .editSubscription(let sub): return "edit-\(sub.id)"
         case .publish: return "publish"
+        case .connectAgent(let sub): return "agent-\(sub?.id ?? "new")"
         }
     }
 }
@@ -57,6 +59,7 @@ final class AppState {
         notifications.onOpenTopic = { [weak self] server, topic in self?.openTopic(server: server, topic: topic) }
         notifications.authHeaderProvider = { [weak self] server in self?.authHeader(for: server) }
 
+        notifications.customSounds = settings.customSounds
         notifications.register()
         manager.initialize(maxHistory: settings.maxHistory)
         LoginItemService.setEnabled(settings.launchAtLogin)
@@ -240,12 +243,35 @@ final class AppState {
             LoginItemService.setEnabled(settings.launchAtLogin)
         }
         TrayConfig.shared.minimizeToTrayOnClose = settings.minimizeToTrayOnClose
+        notifications.customSounds = settings.customSounds
         persistSettings()
     }
 
     func persistSettings() {
         let snapshot = settings
         Task.detached { [persistence] in persistence.saveSettings(snapshot) }
+    }
+
+    // MARK: - Custom sounds
+
+    /// Imports an audio file and selects it as the notification sound.
+    func addCustomSound(from url: URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let sound = try SoundLibrary.importSound(from: url)
+        updateSettings {
+            $0.customSounds.append(sound)
+            $0.notificationSound = sound.key
+        }
+    }
+
+    func removeCustomSound(_ sound: CustomSound) {
+        SoundLibrary.delete(sound)
+        updateSettings {
+            $0.customSounds.removeAll { $0.id == sound.id }
+            if $0.notificationSound == sound.key { $0.notificationSound = "Default" }
+            if $0.highPrioritySound == sound.key { $0.highPrioritySound = "" }
+        }
     }
 
     // MARK: - Shutdown

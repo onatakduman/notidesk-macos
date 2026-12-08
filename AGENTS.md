@@ -55,6 +55,9 @@ payments outside In-App Purchase in the App Store build.
      real payment). The scheme also has two disabled launch arguments,
      `-NotideskShowSettings YES` and `-NotideskSettingsTab about` (Debug builds only), that
      open Settings on a given tab (`general`, `notifications`, `accounts`, `about`).
+     `-NotideskShowAgentSheet YES` opens Connect an Agent.
+   - Custom sounds are converted to CAF in the container's `Library/Sounds` (the only
+     folder macOS plays notification sounds from; at most 30 seconds).
    - If notifications don't show, check Settings › Notifications first: it shows whether
      macOS allows them. `/usr/bin/log show --predicate 'process == "Notidesk"'` lists
      `Adding notification request` lines (in zsh, plain `log` is a shell builtin).

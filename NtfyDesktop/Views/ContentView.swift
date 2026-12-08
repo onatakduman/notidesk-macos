@@ -28,6 +28,8 @@ struct ContentView: View {
             case .publish:
                 SendSheet(server: app.selectedSubscription?.serverUrl ?? app.settings.defaultServerUrl,
                           topic: app.selectedSubscription?.topic)
+            case .connectAgent(let sub):
+                AgentSheet(topic: sub)
             }
         }
         .confirmationDialog(
@@ -44,6 +46,8 @@ struct ContentView: View {
         .task {
             // Screenshot/testing aid: `-NotideskShowSettings YES` opens Settings at launch.
             if UserDefaults.standard.bool(forKey: "NotideskShowSettings") { openSettings() }
+            // `-NotideskShowAgentSheet YES` opens Connect an Agent.
+            if UserDefaults.standard.bool(forKey: "NotideskShowAgentSheet") { app.activeSheet = .connectAgent(nil) }
         }
         #endif
     }
@@ -83,6 +87,8 @@ struct ContentView: View {
                 TopicMenu(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
             } else {
                 Menu {
+                    Button("Connect an Agent…") { app.activeSheet = .connectAgent(nil) }
+                    Divider()
                     Button("Clear All Messages", role: .destructive) { app.manager.clearHistory() }
                         .disabled(app.manager.messages.isEmpty)
                 } label: {
@@ -108,6 +114,7 @@ struct TopicMenuItems: View {
         }
         Divider()
         Button("Send Test Notification") { app.sendTest(sub) }
+        Button("Connect an Agent…") { app.activeSheet = .connectAgent(sub) }
         Button("Copy Topic URL") {
             if let url = app.topicURL(sub) {
                 NSPasteboard.general.clearContents()
