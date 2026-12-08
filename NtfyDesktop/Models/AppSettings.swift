@@ -20,6 +20,8 @@ struct AppSettings: Codable {
     var minNotificationPriority: Int = 1
     /// Start ntfy automatically when the user logs in.
     var launchAtLogin: Bool = false
+    /// Show the newest message at the top of the feed (false: oldest on top, like a chat).
+    var newestFirst: Bool = true
 
     init() {}
 
@@ -35,5 +37,6 @@ struct AppSettings: Codable {
         notificationSound = try c.decodeIfPresent(String.self, forKey: .notificationSound) ?? "Default"
         minNotificationPriority = try c.decodeIfPresent(Int.self, forKey: .minNotificationPriority) ?? 1
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        newestFirst = try c.decodeIfPresent(Bool.self, forKey: .newestFirst) ?? true
     }
 }

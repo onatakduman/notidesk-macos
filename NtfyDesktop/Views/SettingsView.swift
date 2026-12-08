@@ -64,6 +64,10 @@ private struct GeneralSettings: View {
             Section {
                 TextField("Default server", text: settingBinding(app, \.defaultServerUrl),
                           prompt: Text("https://ntfy.sh"))
+                Picker("Message order", selection: settingBinding(app, \.newestFirst)) {
+                    Text("Newest on top").tag(true)
+                    Text("Oldest on top").tag(false)
+                }
                 Picker("Message history", selection: settingBinding(app, \.maxHistory)) {
                     ForEach([100, 500, 1000, 5000, 10_000], id: \.self) { n in
                         Text("Keep \(n.formatted()) messages").tag(n)

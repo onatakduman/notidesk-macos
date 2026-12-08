@@ -40,10 +40,26 @@ struct TopicFeedView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
-            // Newest is on top: open each topic at the top.
-            .onChange(of: app.selection) {
-                if let first = app.currentMessages.first { proxy.scrollTo(first.id, anchor: .top) }
+            // Keep the newest message in view: at the top or the bottom,
+            // depending on the "Message order" setting.
+            .onChange(of: app.selection) { scrollToNewest(proxy, animated: false) }
+            .onChange(of: app.settings.newestFirst) { scrollToNewest(proxy, animated: false) }
+            .onChange(of: messages.last?.id) {
+                if !app.settings.newestFirst { scrollToNewest(proxy, animated: true) }
             }
+            .onAppear { scrollToNewest(proxy, animated: false) }
+        }
+    }
+
+    private func scrollToNewest(_ proxy: ScrollViewProxy, animated: Bool) {
+        let messages = app.currentMessages
+        let newestFirst = app.settings.newestFirst
+        guard let target = newestFirst ? messages.first : messages.last else { return }
+        let anchor: UnitPoint = newestFirst ? .top : .bottom
+        if animated {
+            withAnimation { proxy.scrollTo(target.id, anchor: anchor) }
+        } else {
+            proxy.scrollTo(target.id, anchor: anchor)
         }
     }
 

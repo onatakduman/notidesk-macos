@@ -136,7 +136,8 @@ final class AppState {
     }
 
     var currentMessages: [NtfyMessage] {
-        // Newest first, like ntfy's web and Android apps.
+        // manager.messages is newest first (ntfy web/Android order); the
+        // "Message order" setting can flip it to oldest on top.
         let all = manager.messages
         let filtered: [NtfyMessage]
         if let sub = selectedSubscription {
@@ -146,7 +147,7 @@ final class AppState {
         } else {
             filtered = all
         }
-        return filtered
+        return settings.newestFirst ? filtered : filtered.reversed()
     }
 
     func unread(for sub: Subscription) -> Int { unreadCounts[sub.id] ?? 0 }
