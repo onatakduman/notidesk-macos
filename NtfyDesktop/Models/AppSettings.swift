@@ -16,6 +16,8 @@ struct AppSettings: Codable {
     var theme: String = "Default"
     /// Notification sound key (see `NotificationService.sounds`).
     var notificationSound: String = "Default"
+    /// Sound for high and urgent priority messages; empty uses `notificationSound`.
+    var highPrioritySound: String = ""
     /// Only raise a notification for messages with priority >= this value (1-5).
     var minNotificationPriority: Int = 1
     /// Start ntfy automatically when the user logs in.
@@ -24,6 +26,11 @@ struct AppSettings: Codable {
     var newestFirst: Bool = true
 
     init() {}
+
+    /// The sound key for a message of the given priority.
+    func soundKey(forPriority priority: Int) -> String {
+        priority >= 4 && !highPrioritySound.isEmpty ? highPrioritySound : notificationSound
+    }
 
     // Tolerant decoding so new fields don't break older settings files.
     init(from decoder: Decoder) throws {
@@ -35,6 +42,7 @@ struct AppSettings: Codable {
         maxHistory = try c.decodeIfPresent(Int.self, forKey: .maxHistory) ?? 1000
         theme = try c.decodeIfPresent(String.self, forKey: .theme) ?? "Default"
         notificationSound = try c.decodeIfPresent(String.self, forKey: .notificationSound) ?? "Default"
+        highPrioritySound = try c.decodeIfPresent(String.self, forKey: .highPrioritySound) ?? ""
         minNotificationPriority = try c.decodeIfPresent(Int.self, forKey: .minNotificationPriority) ?? 1
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         newestFirst = try c.decodeIfPresent(Bool.self, forKey: .newestFirst) ?? true

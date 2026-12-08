@@ -58,7 +58,13 @@ payments outside In-App Purchase in the App Store build.
    - If notifications don't show, check Settings › Notifications first: it shows whether
      macOS allows them. `/usr/bin/log show --predicate 'process == "Notidesk"'` lists
      `Adding notification request` lines (in zsh, plain `log` is a shell builtin).
-4. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
+4. The UI is in English and Turkish (`NtfyDesktop/Localizable.xcstrings`). Every new
+   user-facing string needs a Turkish entry: literals in `Text`, `Button`, `Label` etc. are
+   picked up automatically; text kept in a `String` must use `String(localized:)`. Building
+   with `xcodebuild` doesn't update the catalog, so add the entries by hand (or open the
+   project in Xcode once). Test with `open Notidesk.app --args -AppleLanguages "(tr)"`.
+   Settings › General › Language overrides the macOS language for the app.
+5. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
    `Claude-Session` trailers.
 
 ## Publishing a release

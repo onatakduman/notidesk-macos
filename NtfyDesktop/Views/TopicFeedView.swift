@@ -80,10 +80,14 @@ struct TopicFeedView: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: app.selectedSubscription == nil ? "tray" : "bell.badge")
+            Image(systemName: app.isSearching ? "magnifyingglass"
+                  : app.selectedSubscription == nil ? "tray" : "bell.badge")
                 .font(.system(size: 48))
                 .foregroundStyle(Brand.teal)
-            if app.manager.subscriptions.isEmpty {
+            if app.isSearching {
+                Text("No results").font(.title3).fontWeight(.medium)
+                Text("No messages match “\(app.searchText)”.").foregroundStyle(.secondary)
+            } else if app.manager.subscriptions.isEmpty {
                 Text("Subscribe to a topic to get started").font(.title3).fontWeight(.medium)
                 Text("Notidesk shows messages published to your ntfy topics and notifies you as they arrive.")
                     .foregroundStyle(.secondary)
@@ -152,8 +156,8 @@ private struct DayHeader: View {
 
     private var label: String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        if calendar.isDateInToday(day) { return String(localized: "Today") }
+        if calendar.isDateInYesterday(day) { return String(localized: "Yesterday") }
         let sameYear = calendar.isDate(day, equalTo: Date(), toGranularity: .year)
         return day.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day()
                                       : .dateTime.month(.wide).day().year())
@@ -230,7 +234,7 @@ struct ComposeBar: View {
                 tags: tagsValue.isEmpty ? nil : tagsValue,
                 authMode: sub.authMode, token: sub.token, username: sub.username, password: sub.password))
             if !result.success {
-                error = "Couldn't publish: \(result.error ?? "unknown error")"
+                error = String(localized: "Couldn't publish: \(result.error ?? String(localized: "unknown error"))")
                 if text.isEmpty { text = body }
             }
         }

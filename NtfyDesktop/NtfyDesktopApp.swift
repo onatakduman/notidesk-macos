@@ -32,7 +32,7 @@ struct NtfyDesktopApp: App {
             MenuBarContent()
                 .environment(app)
         } label: {
-            Image("MenuBarIcon")
+            Image(nsImage: MenuBarIcon.image(unread: app.totalUnread > 0))
         }
     }
 }

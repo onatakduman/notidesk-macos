@@ -71,11 +71,11 @@ final class SupporterStore {
                 if case .verified(let transaction) = verification {
                     await transaction.finish()
                 } else {
-                    errorMessage = "The App Store couldn't verify the purchase."
+                    errorMessage = String(localized: "The App Store couldn't verify the purchase.")
                 }
                 await refreshEntitlement()
             case .pending:
-                errorMessage = "The purchase is waiting for approval."
+                errorMessage = String(localized: "The purchase is waiting for approval.")
             case .userCancelled:
                 break
             @unknown default:

@@ -91,20 +91,20 @@ struct CredentialEditorSheet: View {
         if serverTrimmed.isEmpty { serverTrimmed = app.settings.defaultServerUrl }
         if serverTrimmed.hasSuffix("/") { serverTrimmed.removeLast() }
         guard serverTrimmed.hasPrefix("http://") || serverTrimmed.hasPrefix("https://") else {
-            error = "The server must start with https:// or http://."
+            error = String(localized: "The server must start with https:// or http://.")
             return
         }
         if authMode == .token && token.trimmingCharacters(in: .whitespaces).isEmpty {
-            error = "Enter an access token."; return
+            error = String(localized: "Enter an access token."); return
         }
         if authMode == .usernamePassword && username.trimmingCharacters(in: .whitespaces).isEmpty {
-            error = "Enter a username."; return
+            error = String(localized: "Enter a username."); return
         }
         let duplicate = app.settings.credentials.contains {
             $0.id != editing?.id && ServerCredential.sameServer($0.serverUrl, serverTrimmed)
         }
         if duplicate {
-            error = "There's already an account for this server."; return
+            error = String(localized: "There's already an account for this server."); return
         }
 
         // Keep only the fields of the chosen sign-in method.

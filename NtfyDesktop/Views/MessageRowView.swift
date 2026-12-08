@@ -49,7 +49,13 @@ struct MessageRowView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 if showTopic {
-                    Text(topicLabel).font(.caption).fontWeight(.medium).foregroundStyle(Brand.teal)
+                    HStack(spacing: 5) {
+                        if let sub = topicSubscription {
+                            TopicAvatar(sub, size: 15)
+                        }
+                        Text(topicLabel).font(.caption).fontWeight(.medium)
+                            .foregroundStyle(topicSubscription.map(Brand.topicColor) ?? Brand.teal)
+                    }
                 }
                 if hasTitle || !message.emojiTags.isEmpty {
                     Text(message.emojiPrefix() + (hasTitle ? message.title! : ""))
@@ -69,11 +75,13 @@ struct MessageRowView: View {
         !(message.title ?? "").trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    private var topicLabel: String {
+    private var topicSubscription: Subscription? {
         app.manager.subscriptions.first {
             $0.topic == message.topic && ServerCredential.sameServer($0.serverUrl, message.serverUrl)
-        }?.displayLabel ?? message.topic
+        }
     }
+
+    private var topicLabel: String { topicSubscription?.displayLabel ?? message.topic }
 
     private var tagChips: some View {
         FlowLayout(spacing: 6) {
@@ -103,7 +111,7 @@ struct MessageRowView: View {
         if !actions.isEmpty {
             HStack(spacing: 8) {
                 ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                    Button(action.label ?? "Open") { ActionRunner.run(action) }
+                    Button(action.label ?? String(localized: "Open")) { ActionRunner.run(action) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help(ActionRunner.help(for: action))
@@ -257,8 +265,8 @@ private struct AttachmentView: View {
         if let size = message.attachmentSizeDisplay { parts.append(size) }
         if let expiry = message.attachmentExpiry {
             parts.append(message.attachmentExpired
-                         ? "Expired"
-                         : "Available until " + expiry.formatted(date: .abbreviated, time: .shortened))
+                         ? String(localized: "Expired")
+                         : String(localized: "Available until \(expiry.formatted(date: .abbreviated, time: .shortened))"))
         }
         if parts.isEmpty, let host = message.attachmentURL?.host { parts.append(host) }
         return parts.joined(separator: " · ")
@@ -314,7 +322,7 @@ private struct AttachmentView: View {
                 }
                 try FileManager.default.moveItem(at: temp, to: destination)
             } catch {
-                saveError = "Couldn't save the file: \(error.localizedDescription)"
+                saveError = String(localized: "Couldn't save the file: \(error.localizedDescription)")
             }
             saving = false
         }

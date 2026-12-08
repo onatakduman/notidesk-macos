@@ -40,9 +40,9 @@ enum ActionRunner {
     /// Short description of what a button does, for tooltips.
     static func help(for action: NtfyAction) -> String {
         switch (action.action ?? "").lowercased() {
-        case "view": return "Open \(action.url ?? "")"
+        case "view": return String(localized: "Open \(action.url ?? "")")
         case "http": return "\((action.method ?? "POST").uppercased()) \(action.url ?? "")"
-        case "copy": return "Copy to clipboard"
+        case "copy": return String(localized: "Copy to clipboard")
         default: return ""
         }
     }

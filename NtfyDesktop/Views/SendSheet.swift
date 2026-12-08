@@ -222,10 +222,10 @@ struct SendSheet: View {
             isBusy = false
             if let filePath { try? FileManager.default.removeItem(atPath: filePath) }
             if !success {
-                fail("Couldn't publish: \(err ?? "unknown error")")
+                fail("Couldn't publish: \(err ?? String(localized: "unknown error"))")
             } else if publishAnother {
                 statusIsError = false
-                status = "Published to \(topicTrimmed)."
+                status = String(localized: "Published to \(topicTrimmed).")
                 messageText = ""; title = ""; localFile = nil; attachFilename = ""
             } else {
                 dismiss()
@@ -233,9 +233,9 @@ struct SendSheet: View {
         }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String.LocalizationValue) {
         statusIsError = true
-        status = message
+        status = String(localized: message)
     }
 
     private func nilIfBlank(_ s: String) -> String? {

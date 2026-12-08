@@ -60,6 +60,7 @@ private struct GeneralSettings: View {
                     Text("Light").tag("Light")
                     Text("Dark").tag("Dark")
                 }
+                LanguagePicker()
             }
             Section {
                 TextField("Default server", text: settingBinding(app, \.defaultServerUrl),
@@ -120,9 +121,23 @@ private struct NotificationSettings: View {
                     .help("Play sound")
                 }
                 .disabled(!app.settings.notificationsEnabled)
+                HStack {
+                    Picker("High priority sound", selection: settingBinding(app, \.highPrioritySound)) {
+                        Text("Same as above").tag("")
+                        Divider()
+                        ForEach(NotificationService.sounds, id: \.key) { entry in
+                            Text(entry.label).tag(entry.key)
+                        }
+                    }
+                    Button {
+                        app.notifications.previewSound(app.settings.soundKey(forPriority: 4))
+                    } label: { Image(systemName: "play.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Play sound")
+                }
+                .disabled(!app.settings.notificationsEnabled)
             } footer: {
-                Text("Low and minimum priority messages arrive quietly, without a sound. "
-                     + "Urgent messages can break through Focus if you allow time-sensitive notifications.")
+                Text("Low and minimum priority messages arrive quietly, without a sound. Urgent messages can break through Focus if you allow time-sensitive notifications.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -166,7 +181,7 @@ private struct PermissionRow: View {
         }
     }
 
-    private func warning(_ title: String, detail: String) -> some View {
+    private func warning(_ title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
@@ -221,8 +236,7 @@ private struct AccountSettings: View {
             } header: {
                 Text("Accounts")
             } footer: {
-                Text("Sign in to servers that need it. Topics on that server use this account "
-                     + "unless the topic has its own sign-in.")
+                Text("Sign in to servers that need it. Topics on that server use this account unless the topic has its own sign-in.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -288,8 +302,7 @@ private struct SupporterSection: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Every feature in Notidesk is free. If it's useful to you, "
-                         + "a one-time purchase supports its development.")
+                    Text("Every feature in Notidesk is free. If it's useful to you, a one-time purchase supports its development.")
                     Text("Supporters get a thank-you badge here. Nothing else changes.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -312,6 +325,59 @@ private struct SupporterSection: View {
             if let message = store.errorMessage {
                 Text(message).font(.caption).foregroundStyle(.red)
             }
+        }
+    }
+}
+
+/// App language: follow macOS, or force English or Turkish. macOS reads the
+/// choice at launch, so a change offers to restart Notidesk.
+private struct LanguagePicker: View {
+    @State private var choice = AppLanguage.current
+    @State private var launched = AppLanguage.current
+
+    var body: some View {
+        Picker("Language", selection: $choice) {
+            Text("System").tag(AppLanguage.system)
+            Text(verbatim: "English").tag(AppLanguage.english)
+            Text(verbatim: "Türkçe").tag(AppLanguage.turkish)
+        }
+        .onChange(of: choice) { AppLanguage.current = choice }
+        if choice != launched {
+            HStack {
+                Text("Restart Notidesk to use the new language.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Restart Now") { AppLanguage.relaunch() }
+            }
+        }
+    }
+}
+
+enum AppLanguage: String {
+    case system, english = "en", turkish = "tr"
+
+    static var current: AppLanguage {
+        get {
+            let langs = UserDefaults.standard.persistentDomain(
+                forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] as? [String]
+            guard let first = langs?.first else { return .system }
+            return first.hasPrefix("tr") ? .turkish : .english
+        }
+        set {
+            if newValue == .system {
+                UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+            } else {
+                UserDefaults.standard.set([newValue.rawValue], forKey: "AppleLanguages")
+            }
+        }
+    }
+
+    @MainActor
+    static func relaunch() {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
 }

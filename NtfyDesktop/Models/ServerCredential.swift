@@ -51,12 +51,12 @@ struct ServerCredential: Codable, Identifiable, Hashable {
     /// The server's host name, e.g. "ntfy.example.com".
     var hostLabel: String { URL(string: serverUrl)?.host ?? serverUrl }
 
-    /// How this account signs in, e.g. "alice" or "Access token".
+    /// How this account signs in, e.g. "alice" or String(localized: "Access token").
     var authSummary: String {
         switch authMode {
-        case .token: return "Access token"
-        case .usernamePassword: return username.isEmpty ? "Username & password" : username
-        case .none: return "No sign-in"
+        case .token: return String(localized: "Access token")
+        case .usernamePassword: return username.isEmpty ? String(localized: "Username & password") : username
+        case .none: return String(localized: "No sign-in")
         }
     }
 

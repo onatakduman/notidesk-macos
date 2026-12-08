@@ -101,11 +101,11 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
 
     var priorityLabel: String {
         switch priority {
-        case 1: return "Min"
-        case 2: return "Low"
-        case 4: return "High"
-        case 5: return "Max"
-        default: return "Default"
+        case 1: return String(localized: "Min")
+        case 2: return String(localized: "Low")
+        case 4: return String(localized: "High")
+        case 5: return String(localized: "Max")
+        default: return String(localized: "Default")
         }
     }
 

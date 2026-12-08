@@ -28,6 +28,10 @@ struct Subscription: Codable, Identifiable, Hashable {
     /// it (`since=`), so messages sent while the app was closed are fetched, and
     /// deleting a message locally doesn't make it come back.
     var lastMessageId: String?
+    /// SF Symbol shown in the topic's avatar; nil shows the first letter.
+    var symbol: String?
+    /// Avatar colour as "#RRGGBB"; nil picks one from the topic name.
+    var colorHex: String?
 
     init(id: String = UUID().uuidString,
          serverUrl: String = "https://ntfy.sh",
@@ -62,6 +66,8 @@ struct Subscription: Codable, Identifiable, Hashable {
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         label = try c.decodeIfPresent(String.self, forKey: .label)
         lastMessageId = try c.decodeIfPresent(String.self, forKey: .lastMessageId)
+        symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
     }
 
     /// "topic@server" style display label, e.g. "alerts@ntfy.sh".
@@ -77,6 +83,13 @@ struct Subscription: Codable, Identifiable, Hashable {
     }
 
     var hostLabel: String { URL(string: serverUrl)?.host ?? serverUrl }
+
+    /// True when two configs stream the same thing (only cosmetic fields differ).
+    func sameConnection(as other: Subscription) -> Bool {
+        ServerCredential.sameServer(serverUrl, other.serverUrl) && topic == other.topic
+            && authMode == other.authMode && token == other.token
+            && username == other.username && password == other.password
+    }
 
     func authorizationHeader() -> String? {
         buildAuthorizationHeader(mode: authMode, token: token, username: username, password: password)

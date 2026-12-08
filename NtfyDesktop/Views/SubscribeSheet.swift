@@ -18,6 +18,9 @@ struct SubscribeSheet: View {
     @State private var username = ""
     @State private var password = ""
     @State private var error: String?
+    @State private var symbol: String?
+    @State private var colorHex: String?
+    @State private var showSymbols = false
 
     enum ServerChoice: Hashable {
         case ntfySh
@@ -84,6 +87,8 @@ struct SubscribeSheet: View {
                     }
                 }
 
+                appearanceSection
+
                 Section {
                     Toggle("Mute notifications", isOn: $muted)
                 } footer: {
@@ -132,6 +137,8 @@ struct SubscribeSheet: View {
         topic = sub.topic
         label = sub.label ?? ""
         muted = sub.isMuted
+        symbol = sub.symbol
+        colorHex = sub.colorHex
         if ServerCredential.sameServer(sub.serverUrl, "https://ntfy.sh") && sub.authMode == .none {
             server = .ntfySh
         } else if let cred = creds.first(where: {
@@ -153,9 +160,9 @@ struct SubscribeSheet: View {
     private func submit() {
         error = nil
         let topicTrimmed = topic.trimmingCharacters(in: .whitespaces)
-        guard !topicTrimmed.isEmpty else { error = "Enter a topic name."; return }
+        guard !topicTrimmed.isEmpty else { error = String(localized: "Enter a topic name."); return }
         guard topicTrimmed.range(of: #"^[-_A-Za-z0-9]{1,64}$"#, options: .regularExpression) != nil else {
-            error = "Topic names can use letters, numbers, - and _ (up to 64 characters)."
+            error = String(localized: "Topic names can use letters, numbers, - and _ (up to 64 characters).")
             return
         }
 
@@ -172,15 +179,15 @@ struct SubscribeSheet: View {
         case .other:
             url = serverUrl.trimmingCharacters(in: .whitespaces)
             guard url.hasPrefix("http://") || url.hasPrefix("https://"), URL(string: url)?.host != nil else {
-                error = "Enter a server URL that starts with https:// or http://."
+                error = String(localized: "Enter a server URL that starts with https:// or http://.")
                 return
             }
             mode = authMode; tok = token; user = username; pass = password
             if mode == .token && tok.trimmingCharacters(in: .whitespaces).isEmpty {
-                error = "Enter the access token."; return
+                error = String(localized: "Enter the access token."); return
             }
             if mode == .usernamePassword && user.trimmingCharacters(in: .whitespaces).isEmpty {
-                error = "Enter the username."; return
+                error = String(localized: "Enter the username."); return
             }
         }
         while url.hasSuffix("/") { url.removeLast() }
@@ -188,7 +195,7 @@ struct SubscribeSheet: View {
         let duplicate = app.manager.subscriptions.contains {
             $0.id != editing?.id && $0.topic == topicTrimmed && ServerCredential.sameServer($0.serverUrl, url)
         }
-        guard !duplicate else { error = "You're already subscribed to this topic."; return }
+        guard !duplicate else { error = String(localized: "You're already subscribed to this topic."); return }
 
         let labelValue = label.trimmingCharacters(in: .whitespaces)
         if let existing = editing {
@@ -197,15 +204,95 @@ struct SubscribeSheet: View {
             updated.authMode = mode; updated.token = tok; updated.username = user; updated.password = pass
             updated.label = labelValue.isEmpty ? nil : labelValue
             updated.isMuted = muted
+            updated.symbol = symbol
+            updated.colorHex = colorHex
             app.manager.applyEdit(updated)
         } else {
-            let sub = Subscription(serverUrl: url, topic: topicTrimmed,
+            var sub = Subscription(serverUrl: url, topic: topicTrimmed,
                                    authMode: mode, token: tok, username: user, password: pass,
                                    isMuted: muted, label: labelValue.isEmpty ? nil : labelValue)
+            sub.symbol = symbol
+            sub.colorHex = colorHex
             app.manager.addSubscription(sub)
             app.select(.topic(sub.id))
         }
         dismiss()
+    }
+
+    // MARK: - Appearance
+
+    private var previewLabel: String {
+        let l = label.trimmingCharacters(in: .whitespaces)
+        return l.isEmpty ? topic : l
+    }
+
+    private var previewColor: Color {
+        if let colorHex { return Color(hex: colorHex) }
+        return Brand.avatarColor(for: topic.trimmingCharacters(in: .whitespaces))
+    }
+
+    private var appearanceSection: some View {
+        Section("Appearance") {
+            LabeledContent("Icon") {
+                HStack(spacing: 8) {
+                    TopicAvatar(label: previewLabel, symbol: symbol, color: previewColor)
+                    Button("Choose…") { showSymbols = true }
+                        .popover(isPresented: $showSymbols, arrowEdge: .bottom) { symbolGrid }
+                }
+            }
+            LabeledContent("Color") {
+                HStack(spacing: 6) {
+                    swatch(nil, Brand.avatarColor(for: topic.trimmingCharacters(in: .whitespaces)))
+                        .help("Automatic")
+                    ForEach(Brand.avatarPalette, id: \.self) { hex in
+                        swatch(hex, Color(hex: hex))
+                    }
+                }
+            }
+        }
+    }
+
+    private func swatch(_ hex: String?, _ color: Color) -> some View {
+        let selected = colorHex == hex
+        return Button {
+            colorHex = hex
+        } label: {
+            ZStack {
+                Circle().fill(color).frame(width: 16, height: 16)
+                if hex == nil {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .padding(2)
+            .overlay(Circle().strokeBorder(selected ? Color.primary.opacity(0.7) : .clear, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(hex == nil ? Text("Automatic color") : Text("Color \(hex!)"))
+    }
+
+    private var symbolGrid: some View {
+        let columns = Array(repeating: GridItem(.fixed(34), spacing: 6), count: 6)
+        return VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 6) {
+                symbolButton(nil)
+                ForEach(Brand.topicSymbols, id: \.self) { name in symbolButton(name) }
+            }
+        }
+        .padding(12)
+    }
+
+    private func symbolButton(_ name: String?) -> some View {
+        Button {
+            symbol = name
+            showSymbols = false
+        } label: {
+            TopicAvatar(label: previewLabel, symbol: name,
+                        color: symbol == name ? previewColor : Color.secondary.opacity(0.35), size: 30)
+        }
+        .buttonStyle(.plain)
+        .help(name == nil ? String(localized: "First letter") : name!)
     }
 
     static func randomTopic() -> String {

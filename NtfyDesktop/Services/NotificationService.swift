@@ -16,7 +16,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// Selectable notification sounds: key -> (label, file in /System/Library/Sounds,
     /// nil = silent). Order drives the picker.
     static let sounds: [(key: String, label: String, file: String?)] = [
-        ("Default", "Default (Glass)", "Glass"),
+        ("Default", String(localized: "Default (Glass)"), "Glass"),
         ("Ping", "Ping", "Ping"),
         ("Note", "Tink", "Tink"),
         ("Hero", "Hero", "Hero"),
@@ -25,7 +25,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         ("Pop", "Pop", "Pop"),
         ("Purr", "Purr", "Purr"),
         ("Sosumi", "Sosumi", "Sosumi"),
-        ("Silent", "Silent", nil),
+        ("Silent", String(localized: "Silent"), nil),
     ]
 
     static func soundEntry(for key: String?) -> (key: String, label: String, file: String?) {
@@ -103,8 +103,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         message.time = Int64(Date().timeIntervalSince1970)
         message.event = "message"
         message.topic = "Notidesk"
-        message.title = "Notifications work"
-        message.message = "This is how messages from your topics will appear."
+        message.title = String(localized: "Notifications work")
+        message.message = String(localized: "This is how messages from your topics will appear.")
         message.tags = ["white_check_mark"]
         show(message, topicLabel: "Notidesk", soundKey: soundKey)
     }
@@ -120,7 +120,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
         var body = message.plainBody
         if body.isEmpty, message.hasAttachment { body = "📎 " + message.attachmentLabel }
-        if body.isEmpty { body = "New message" }
+        if body.isEmpty { body = String(localized: "New message") }
         if !message.textTags.isEmpty {
             body += "\n" + message.textTags.map { "#" + $0 }.joined(separator: " ")
         }
@@ -217,7 +217,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             let id = "action\(buttons.count)"
             meta[id] = data
             let opensSomething = (action.action ?? "").lowercased() == "view"
-            buttons.append(UNNotificationAction(identifier: id, title: action.label ?? "Open",
+            buttons.append(UNNotificationAction(identifier: id, title: action.label ?? String(localized: "Open"),
                                                 options: opensSomething ? [.foreground] : []))
         }
         guard !buttons.isEmpty else { return nil }

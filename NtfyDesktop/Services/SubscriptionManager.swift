@@ -136,6 +136,15 @@ final class SubscriptionManager {
 
     /// Replaces a subscription's config and restarts its stream.
     func applyEdit(_ sub: Subscription) {
+        // Only the name, look or mute changed: keep the stream running.
+        if let idx = subscriptions.firstIndex(where: { $0.id == sub.id }),
+           subscriptions[idx].sameConnection(as: sub) {
+            var updated = sub
+            updated.lastMessageId = subscriptions[idx].lastMessageId
+            subscriptions[idx] = updated
+            saveSubscriptions()
+            return
+        }
         stop(sub)
         var updated = sub
         if let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) {
@@ -230,7 +239,7 @@ final class SubscriptionManager {
             // from scratch. Repeated failures back off up to 60s.
             attempt = opened ? 1 : min(attempt + 1, 6)
             let delaySeconds = min(60, Int(pow(2.0, Double(attempt))))
-            if !opened { report(.error, lastErrors[subId] ?? "Reconnecting…") }
+            if !opened { report(.error, lastErrors[subId] ?? String(localized: "Reconnecting…")) }
             do {
                 try await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
             } catch {
@@ -423,7 +432,7 @@ final class SubscriptionManager {
     func publish(_ o: PublishOptions, own: Bool = true) async -> (success: Bool, error: String?) {
         let base = o.serverUrl.hasSuffix("/") ? String(o.serverUrl.dropLast()) : o.serverUrl
         let encodedTopic = o.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? o.topic
-        guard let url = URL(string: "\(base)/\(encodedTopic)") else { return (false, "Invalid server URL.") }
+        guard let url = URL(string: "\(base)/\(encodedTopic)") else { return (false, String(localized: "Invalid server URL.")) }
 
         let uploadingFile: Bool
         var fileData: Data?
@@ -481,7 +490,7 @@ final class SubscriptionManager {
 
         do {
             let (data, response) = try await publishSession.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return (false, "No response.") }
+            guard let http = response as? HTTPURLResponse else { return (false, String(localized: "No response.")) }
             if (200..<300).contains(http.statusCode) {
                 publishedId = (try? JSONDecoder().decode(NtfyMessage.self, from: data))?.id
                 return (true, nil)

@@ -55,3 +55,57 @@ enum Brand {
         }
     }
 }
+
+extension Brand {
+    /// Symbols offered for a topic's avatar.
+    static let topicSymbols = [
+        "bell.fill", "exclamationmark.triangle.fill", "server.rack", "externaldrive.fill",
+        "cpu", "network", "lock.fill", "house.fill", "cart.fill", "envelope.fill",
+        "calendar", "chart.bar.fill", "hammer.fill", "gearshape.fill", "bolt.fill",
+        "leaf.fill", "heart.fill", "star.fill", "camera.fill", "doc.text.fill",
+        "terminal.fill", "cloud.fill", "dollarsign.circle.fill", "person.fill",
+    ]
+
+    static func topicColor(_ sub: Subscription) -> Color {
+        if let hex = sub.colorHex, !hex.isEmpty { return Color(hex: hex) }
+        return avatarColor(for: sub.topic)
+    }
+}
+
+/// A topic's rounded-square avatar: its symbol or first letter on its colour.
+struct TopicAvatar: View {
+    let label: String
+    let symbol: String?
+    let color: Color
+    var size: CGFloat = 28
+
+    init(_ sub: Subscription, size: CGFloat = 28) {
+        self.label = sub.displayLabel
+        self.symbol = sub.symbol
+        self.color = Brand.topicColor(sub)
+        self.size = size
+    }
+
+    init(label: String, symbol: String?, color: Color, size: CGFloat = 28) {
+        self.label = label
+        self.symbol = symbol
+        self.color = color
+        self.size = size
+    }
+
+    var body: some View {
+        Group {
+            if let symbol, !symbol.isEmpty {
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.48, weight: .semibold))
+            } else {
+                Text(label.first.map { String($0).uppercased() } ?? "#")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .background(color, in: RoundedRectangle(cornerRadius: size * 0.25))
+        .accessibilityHidden(true)
+    }
+}

@@ -39,6 +39,8 @@ final class AppState {
     var selection: NavSelection = .all
     /// The sheet shown over the main window (also driven by menu commands).
     var activeSheet: ActiveSheet?
+    /// Text typed in the toolbar search field; filters the feed.
+    var searchText = ""
     var unreadCounts: [String: Int] = [:] {
         didSet { updateBadge() }
     }
@@ -85,7 +87,7 @@ final class AppState {
               sub?.isMuted != true else { return }
 
         notifications.show(message, topicLabel: sub?.displayLabel ?? message.topic,
-                           soundKey: settings.notificationSound)
+                           soundKey: settings.soundKey(forPriority: message.priority))
     }
 
     private func subscription(server: String, topic: String) -> Subscription? {
@@ -147,7 +149,32 @@ final class AppState {
         } else {
             filtered = all
         }
-        return settings.newestFirst ? filtered : filtered.reversed()
+        let matching = filterBySearch(filtered)
+        return settings.newestFirst ? matching : matching.reversed()
+    }
+
+    var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Keeps messages whose title, body, tags or topic contain every word of
+    /// the search text (case- and diacritic-insensitive).
+    private func filterBySearch(_ messages: [NtfyMessage]) -> [NtfyMessage] {
+        let words = searchText
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        guard !words.isEmpty else { return messages }
+        var labels: [String: String] = [:]
+        for sub in manager.subscriptions { labels[sub.topic] = sub.displayLabel }
+        return messages.filter { message in
+            let haystack = [message.title ?? "", message.message ?? "",
+                            (message.tags ?? []).joined(separator: " "),
+                            message.topic, labels[message.topic] ?? ""]
+                .joined(separator: "\n")
+            return words.allSatisfy {
+                haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
     }
 
     func unread(for sub: Subscription) -> Int { unreadCounts[sub.id] ?? 0 }
@@ -173,8 +200,8 @@ final class AppState {
         Task {
             await manager.publishQuick(
                 serverUrl: sub.serverUrl, topic: sub.topic,
-                message: "This is a test notification sent from Notidesk.",
-                title: "Test", priority: 3, tags: "white_check_mark", own: false)
+                message: String(localized: "This is a test notification sent from Notidesk."),
+                title: String(localized: "Test"), priority: 3, tags: "white_check_mark", own: false)
         }
     }
 

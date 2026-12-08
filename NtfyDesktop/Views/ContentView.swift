@@ -13,7 +13,9 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
             TopicFeedView()
-                .navigationTitle(app.selectedSubscription?.displayLabel ?? "All notifications")
+                .searchable(text: $app.searchText, placement: .toolbar,
+                            prompt: Text("Search messages"))
+                .navigationTitle(app.selectedSubscription?.displayLabel ?? String(localized: "All notifications"))
                 .navigationSubtitle(subtitle)
                 .toolbar { toolbarContent }
         }
@@ -49,14 +51,14 @@ struct ContentView: View {
     private var subtitle: String {
         if let sub = app.selectedSubscription {
             switch app.manager.status(for: sub) {
-            case .connected: return sub.hostLabel + (sub.isMuted ? " · Muted" : "")
-            case .connecting: return "Connecting to \(sub.hostLabel)…"
-            case .error: return "Can't reach \(sub.hostLabel)"
-            case .disconnected: return "Disconnected"
+            case .connected: return sub.hostLabel + (sub.isMuted ? String(localized: " · Muted") : "")
+            case .connecting: return String(localized: "Connecting to \(sub.hostLabel)…")
+            case .error: return String(localized: "Can't reach \(sub.hostLabel)")
+            case .disconnected: return String(localized: "Disconnected")
             }
         }
         let count = app.manager.subscriptions.count
-        return count == 1 ? "1 topic" : "\(count) topics"
+        return count == 1 ? String(localized: "1 topic") : String(localized: "\(count) topics")
     }
 
     @ToolbarContentBuilder
@@ -214,11 +216,7 @@ struct SidebarView: View {
         let status = app.manager.status(for: sub)
         return HStack(spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
-                Text(avatarLetter(sub))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(Brand.avatarColor(for: sub.topic), in: RoundedRectangle(cornerRadius: 7))
+                TopicAvatar(sub)
                 Circle()
                     .fill(Brand.statusColor(status))
                     .frame(width: 9, height: 9)
@@ -245,17 +243,13 @@ struct SidebarView: View {
 
     private func statusHelp(_ sub: Subscription, _ status: ConnectionStatus) -> String {
         switch status {
-        case .connected: return "Connected"
-        case .connecting: return "Connecting…"
-        case .disconnected: return "Disconnected"
-        case .error: return app.manager.lastErrors[sub.id].map { "Connection error: \($0)" } ?? "Connection error"
+        case .connected: return String(localized: "Connected")
+        case .connecting: return String(localized: "Connecting…")
+        case .disconnected: return String(localized: "Disconnected")
+        case .error: return app.manager.lastErrors[sub.id].map { String(localized: "Connection error: \($0)") } ?? String(localized: "Connection error")
         }
     }
 
-    private func avatarLetter(_ sub: Subscription) -> String {
-        guard let first = sub.displayLabel.first else { return "#" }
-        return String(first).uppercased()
-    }
 }
 
 private struct UnreadBadge: View {
