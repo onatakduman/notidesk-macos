@@ -5,7 +5,8 @@ name: Release
 #     submitting it for review is done in App Store Connect).
 #   - Developer ID build, notarized, as a DMG on a GitHub Release.
 # Run it by hand (workflow_dispatch) to check signing and notarization
-# without uploading or releasing anything.
+# without uploading or releasing anything, or with testflight=true to upload
+# the App Store build to TestFlight only (no tag, no GitHub Release).
 #
 # App Store signing uses Xcode's cloud-managed certificates through an App
 # Store Connect API key (Admin role). Apple doesn't let API keys use the
@@ -19,9 +20,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (no upload, no release)'
+        description: 'Version to build'
         required: true
         default: '0.0.1'
+      testflight:
+        description: 'Upload the App Store build to TestFlight (no GitHub Release)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -52,6 +57,11 @@ jobs:
           else
             version="${{ inputs.version }}"
             echo "PUBLISH=false" >> "$GITHUB_ENV"
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] || [ "${{ inputs.testflight }}" = "true" ]; then
+            echo "UPLOAD=true" >> "$GITHUB_ENV"
+          else
+            echo "UPLOAD=false" >> "$GITHUB_ENV"
           fi
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Version must be MAJOR.MINOR.PATCH, got '$version'"; exit 1
@@ -116,7 +126,7 @@ jobs:
       - name: Export for App Store
         run: |
           destination=export
-          [ "$PUBLISH" = "true" ] && destination=upload
+          [ "$UPLOAD" = "true" ] && destination=upload
           cat > "$RUNNER_TEMP/appstore.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

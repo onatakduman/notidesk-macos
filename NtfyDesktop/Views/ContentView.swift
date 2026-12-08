@@ -2,101 +2,148 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppState.self) private var app
-
-    @State private var showSubscribe = false
-    @State private var showSend = false
-    @State private var editingSubscription: Subscription?
+    @Environment(\.openSettings) private var openSettings
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var confirmUnsubscribe: Subscription?
 
     var body: some View {
+        @Bindable var app = app
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(
-                onSubscribe: { editingSubscription = nil; showSubscribe = true },
-                onEdit: { sub in editingSubscription = sub; showSubscribe = true }
-            )
-            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
+            SidebarView(confirmUnsubscribe: $confirmUnsubscribe)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
-            Group {
-                if app.showSettings {
-                    SettingsView()
-                } else {
-                    TopicFeedView(onPublish: { showSend = true })
-                }
+            TopicFeedView()
+                .navigationTitle(app.selectedSubscription?.displayLabel ?? "All notifications")
+                .navigationSubtitle(subtitle)
+                .toolbar { toolbarContent }
+        }
+        .sheet(item: $app.activeSheet) { sheet in
+            switch sheet {
+            case .subscribe:
+                SubscribeSheet(editing: nil)
+            case .editSubscription(let sub):
+                SubscribeSheet(editing: sub)
+            case .publish:
+                SendSheet(server: app.selectedSubscription?.serverUrl ?? app.settings.defaultServerUrl,
+                          topic: app.selectedSubscription?.topic)
             }
-            .navigationTitle(app.showSettings ? "Settings" : (app.selectedSubscription?.displayLabel ?? "All notifications"))
-            .toolbar { toolbarContent }
         }
-        .sheet(isPresented: $showSubscribe) {
-            SubscribeSheet(editing: editingSubscription)
+        .confirmationDialog(
+            "Unsubscribe from \(confirmUnsubscribe?.displayLabel ?? "")?",
+            isPresented: Binding(get: { confirmUnsubscribe != nil },
+                                 set: { if !$0 { confirmUnsubscribe = nil } }),
+            presenting: confirmUnsubscribe
+        ) { sub in
+            Button("Unsubscribe", role: .destructive) { app.unsubscribe(sub) }
+        } message: { _ in
+            Text("Its messages are removed from this Mac. You can subscribe again at any time.")
         }
-        .sheet(isPresented: $showSend) {
-            SendSheet(server: app.selectedSubscription?.serverUrl ?? app.settings.defaultServerUrl,
-                      topic: app.selectedSubscription?.topic)
+        #if DEBUG
+        .task {
+            // Screenshot/testing aid: `-NotideskShowSettings YES` opens Settings at launch.
+            if UserDefaults.standard.bool(forKey: "NotideskShowSettings") { openSettings() }
         }
+        #endif
+    }
+
+    private var subtitle: String {
+        if let sub = app.selectedSubscription {
+            switch app.manager.status(for: sub) {
+            case .connected: return sub.hostLabel + (sub.isMuted ? " · Muted" : "")
+            case .connecting: return "Connecting to \(sub.hostLabel)…"
+            case .error: return "Can't reach \(sub.hostLabel)"
+            case .disconnected: return "Disconnected"
+            }
+        }
+        let count = app.manager.subscriptions.count
+        return count == 1 ? "1 topic" : "\(count) topics"
     }
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup {
+        ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                editingSubscription = nil
-                showSubscribe = true
+                app.activeSheet = .publish
             } label: {
-                Label("Subscribe to topic", systemImage: "plus.circle")
+                Label("Publish", systemImage: "square.and.pencil")
             }
-            .help("Subscribe to a topic")
-
-            Button {
-                showSend = true
-            } label: {
-                Label("Publish", systemImage: "paperplane")
-            }
-            .help("Publish a notification")
+            .help("Publish a notification (⇧⌘N)")
 
             if let sub = app.selectedSubscription {
-                topicMenu(sub)
-            }
+                Button {
+                    app.manager.setMuted(sub, !sub.isMuted)
+                } label: {
+                    Label(sub.isMuted ? "Unmute" : "Mute",
+                          systemImage: sub.isMuted ? "bell.slash" : "bell")
+                }
+                .help(sub.isMuted ? "Notifications for this topic are off" : "Mute this topic")
 
-            Spacer()
-
-            Button {
-                app.showSettings = true
-            } label: {
-                Label("Settings", systemImage: "gearshape")
+                TopicMenu(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+            } else {
+                Menu {
+                    Button("Clear All Messages", role: .destructive) { app.manager.clearHistory() }
+                        .disabled(app.manager.messages.isEmpty)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+                .help("More")
             }
-            .help("Settings")
         }
     }
+}
 
-    private func topicMenu(_ sub: Subscription) -> some View {
-        Menu {
-            Button(sub.isMuted ? "Unmute notifications" : "Mute notifications") {
-                app.manager.setMuted(sub, !sub.isMuted)
-            }
-            Button("Edit subscription…") {
-                editingSubscription = sub
-                showSubscribe = true
-            }
-            Button("Send test notification") { app.sendTest(sub) }
-            Button("Clear messages") {
-                app.manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
-            }
-            Divider()
-            Button("Unsubscribe", role: .destructive) { app.unsubscribe(sub) }
-        } label: {
-            Label("Topic actions", systemImage: "ellipsis.circle")
+/// Everything you can do with one topic. Used in the toolbar and the sidebar's
+/// context menu, so both offer the same commands.
+struct TopicMenuItems: View {
+    @Environment(AppState.self) private var app
+    let sub: Subscription
+    @Binding var confirmUnsubscribe: Subscription?
+
+    var body: some View {
+        Button("Edit Topic…") { app.activeSheet = .editSubscription(sub) }
+        Button(sub.isMuted ? "Unmute Notifications" : "Mute Notifications") {
+            app.manager.setMuted(sub, !sub.isMuted)
         }
+        Divider()
+        Button("Send Test Notification") { app.sendTest(sub) }
+        Button("Copy Topic URL") {
+            if let url = app.topicURL(sub) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            }
+        }
+        Button("Open in Browser") {
+            if let url = app.topicURL(sub) { NSWorkspace.shared.open(url) }
+        }
+        Divider()
+        Button("Clear Messages") {
+            app.manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
+        }
+        Button("Unsubscribe…", role: .destructive) { confirmUnsubscribe = sub }
+    }
+}
+
+private struct TopicMenu: View {
+    let sub: Subscription
+    @Binding var confirmUnsubscribe: Subscription?
+
+    var body: some View {
+        Menu {
+            TopicMenuItems(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+        } label: {
+            Label("Topic", systemImage: "ellipsis.circle")
+        }
+        .help("Topic options")
     }
 }
 
 struct SidebarView: View {
     @Environment(AppState.self) private var app
-    let onSubscribe: () -> Void
-    let onEdit: (Subscription) -> Void
+    @Binding var confirmUnsubscribe: Subscription?
 
     private var selectionBinding: Binding<NavSelection?> {
         Binding(
-            get: { app.showSettings ? nil : app.selection },
+            get: { app.selection },
             set: { if let sel = $0 { app.select(sel) } }
         )
     }
@@ -105,43 +152,66 @@ struct SidebarView: View {
         List(selection: selectionBinding) {
             allRow.tag(NavSelection.all)
 
-            if !app.manager.subscriptions.isEmpty {
-                Section("Subscribed topics") {
-                    ForEach(app.manager.subscriptions) { sub in
-                        topicRow(sub).tag(NavSelection.topic(sub.id))
-                    }
+            Section("Topics") {
+                if app.manager.subscriptions.isEmpty {
+                    Text("No topics yet")
+                        .foregroundStyle(.secondary)
+                        .selectionDisabled()
+                }
+                ForEach(app.manager.subscriptions) { sub in
+                    topicRow(sub).tag(NavSelection.topic(sub.id))
+                        .contextMenu {
+                            TopicMenuItems(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+                        }
                 }
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            Button(action: onSubscribe) {
-                Label("Subscribe to topic", systemImage: "plus")
+        .safeAreaInset(edge: .bottom) { footer }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button {
+                app.activeSheet = .subscribe
+            } label: {
+                Label("Subscribe to Topic", systemImage: "plus")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .tint(Brand.teal)
-            .padding(10)
+            .controlSize(.large)
+            .help("Subscribe to a topic (⌘N)")
+
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .frame(width: 20)
+            }
+            .controlSize(.large)
+            .help("Notidesk Settings (⌘,)")
         }
+        .padding(10)
     }
 
     private var allRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "bell.fill")
+            Image(systemName: "tray.full.fill")
                 .foregroundStyle(.white)
                 .frame(width: 28, height: 28)
                 .background(Brand.green, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 1) {
                 Text("All notifications").fontWeight(.medium)
-                Text("Every subscribed topic")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Every topic").font(.caption).foregroundStyle(.secondary)
             }
+            Spacer()
+            if app.totalUnread > 0 { UnreadBadge(count: app.totalUnread) }
         }
         .padding(.vertical, 2)
     }
 
     private func topicRow(_ sub: Subscription) -> some View {
         let unread = app.unread(for: sub)
+        let status = app.manager.status(for: sub)
         return HStack(spacing: 10) {
             ZStack(alignment: .bottomTrailing) {
                 Text(avatarLetter(sub))
@@ -150,47 +220,51 @@ struct SidebarView: View {
                     .frame(width: 28, height: 28)
                     .background(Brand.avatarColor(for: sub.topic), in: RoundedRectangle(cornerRadius: 7))
                 Circle()
-                    .fill(Brand.statusColor(app.manager.status(for: sub)))
-                    .frame(width: 8, height: 8)
+                    .fill(Brand.statusColor(status))
+                    .frame(width: 9, height: 9)
                     .overlay(Circle().stroke(Color(NSColor.windowBackgroundColor), lineWidth: 1.5))
-                    .offset(x: 2, y: 2)
+                    .offset(x: 3, y: 3)
             }
+            .help(statusHelp(sub, status))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(sub.displayLabel).fontWeight(.medium).lineLimit(1)
+                    Text(sub.displayLabel).fontWeight(unread > 0 ? .semibold : .medium).lineLimit(1)
                     if sub.isMuted {
                         Image(systemName: "bell.slash.fill")
                             .font(.caption2).foregroundStyle(.secondary)
+                            .help("Muted")
                     }
                 }
                 Text(sub.hostLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if unread > 0 {
-                Text("\(unread)")
-                    .font(.caption2).fontWeight(.semibold)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Brand.teal, in: Capsule())
-            }
+            if unread > 0 { UnreadBadge(count: unread) }
         }
         .padding(.vertical, 2)
-        .contextMenu {
-            Button(sub.isMuted ? "Unmute notifications" : "Mute notifications") {
-                app.manager.setMuted(sub, !sub.isMuted)
-            }
-            Button("Edit subscription…") { onEdit(sub) }
-            Button("Send test notification") { app.sendTest(sub) }
-            Button("Clear messages") {
-                app.manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
-            }
-            Divider()
-            Button("Unsubscribe", role: .destructive) { app.unsubscribe(sub) }
+    }
+
+    private func statusHelp(_ sub: Subscription, _ status: ConnectionStatus) -> String {
+        switch status {
+        case .connected: return "Connected"
+        case .connecting: return "Connecting…"
+        case .disconnected: return "Disconnected"
+        case .error: return app.manager.lastErrors[sub.id].map { "Connection error: \($0)" } ?? "Connection error"
         }
     }
 
     private func avatarLetter(_ sub: Subscription) -> String {
-        guard let first = sub.topic.first else { return "#" }
+        guard let first = sub.displayLabel.first else { return "#" }
         return String(first).uppercased()
+    }
+}
+
+private struct UnreadBadge: View {
+    let count: Int
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.caption2).fontWeight(.semibold)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Brand.teal, in: Capsule())
     }
 }

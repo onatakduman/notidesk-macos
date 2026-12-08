@@ -4,18 +4,27 @@ import Foundation
 struct NtfyAttachment: Codable, Hashable {
     var name: String?
     var url: String?
+    /// MIME type, e.g. "image/png". Only set for files uploaded to the server.
     var type: String?
+    /// Size in bytes. Only set for files uploaded to the server.
     var size: Int64?
+    /// Unix seconds after which the server deletes the file.
+    var expires: Int64?
 }
 
-/// An action button attached to a message (view/http/broadcast).
+/// An action button attached to a message (view/http/broadcast/copy).
+/// See https://docs.ntfy.sh/publish/#action-buttons
 struct NtfyAction: Codable, Hashable {
     var id: String?
     var action: String?
     var label: String?
     var url: String?
     var method: String?
+    var headers: [String: String]?
     var body: String?
+    /// Value placed on the clipboard by a "copy" action.
+    var value: String?
+    /// Dismiss the notification after the action runs.
     var clear: Bool?
 }
 
@@ -26,6 +35,8 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     var id: String = ""
     /// Message timestamp, unix seconds.
     var time: Int64 = 0
+    /// Unix seconds after which the server drops the message from its cache.
+    var expires: Int64?
     /// "message" | "keepalive" | "open" | "poll_request".
     var event: String = ""
     var topic: String = ""
@@ -46,7 +57,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     var serverUrl: String = ""
 
     enum CodingKeys: String, CodingKey {
-        case id, time, event, topic, message, title, priority, tags, click, icon
+        case id, time, expires, event, topic, message, title, priority, tags, click, icon
         case contentType = "content_type"
         case attachment, actions, serverUrl
     }
@@ -58,6 +69,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         time = try c.decodeIfPresent(Int64.self, forKey: .time) ?? 0
+        expires = try c.decodeIfPresent(Int64.self, forKey: .expires)
         event = try c.decodeIfPresent(String.self, forKey: .event) ?? ""
         topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
         message = try c.decodeIfPresent(String.self, forKey: .message)
@@ -102,10 +114,14 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
 
     var hasTags: Bool { (tags?.isEmpty == false) }
 
-    /// Tags rendered with known emoji shortcodes converted to glyphs.
-    var tagsDisplay: String {
-        guard let tags, !tags.isEmpty else { return "" }
-        return tags.map { NtfyMessage.emojiMap[$0.lowercased()] ?? "#\($0)" }.joined(separator: " ")
+    /// Tags that are emoji shortcodes, as glyphs (ntfy shows these before the title).
+    var emojiTags: [String] {
+        (tags ?? []).compactMap { EmojiShortcodes.map[$0.lowercased()] }
+    }
+
+    /// Tags that aren't emoji shortcodes (ntfy lists these under the message).
+    var textTags: [String] {
+        (tags ?? []).filter { EmojiShortcodes.map[$0.lowercased()] == nil }
     }
 
     var hasClick: Bool { !(click ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
@@ -156,15 +172,74 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
 
     private static func looksLikeImage(_ s: String?) -> Bool {
         guard let s = s?.lowercased(), !s.isEmpty else { return false }
-        return [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].contains { s.hasSuffix($0) }
+        return [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".tiff"].contains { s.hasSuffix($0) }
     }
 
-    /// Leading emoji glyphs for any tags that are emoji shortcodes, to prefix a
-    /// notification title the way the ntfy clients do.
+    /// Leading emoji glyphs for tags that are emoji shortcodes, to prefix a
+    /// title the way the ntfy clients do.
     func emojiPrefix() -> String {
-        guard let tags else { return "" }
-        let glyphs = tags.compactMap { NtfyMessage.emojiMap[$0.lowercased()] }.joined()
+        let glyphs = emojiTags.joined()
         return glyphs.isEmpty ? "" : glyphs + " "
+    }
+
+    /// The body as plain text: Markdown syntax removed when the message is Markdown.
+    var plainBody: String {
+        let body = displayBody
+        guard isMarkdown,
+              let attributed = try? AttributedString(
+                markdown: body,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return body }
+        return String(attributed.characters)
+            .replacingOccurrences(of: #"(?m)^\s{0,3}#{1,6}\s+"#, with: "", options: .regularExpression)
+    }
+
+    /// "1.2 MB" style size of the attachment, if the server reported one.
+    var attachmentSizeDisplay: String? {
+        guard let size = attachment?.size, size > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    }
+
+    /// When the attached file expires on the server, if known.
+    var attachmentExpiry: Date? {
+        guard let e = attachment?.expires, e > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(e))
+    }
+
+    /// True when the attached file has already been deleted from the server.
+    var attachmentExpired: Bool {
+        guard let expiry = attachmentExpiry else { return false }
+        return expiry < Date()
+    }
+
+    /// The attachment's general kind, from its MIME type or file extension.
+    var attachmentKind: AttachmentKind {
+        guard hasAttachment else { return .none }
+        if hasImageAttachment { return .image }
+        let type = (attachment?.type ?? "").lowercased()
+        let name = (attachment?.name ?? attachment?.url ?? "").lowercased()
+        func ext(_ list: [String]) -> Bool { list.contains { name.hasSuffix("." + $0) } }
+        if type.hasPrefix("video/") || ext(["mp4", "mov", "m4v", "webm"]) { return .video }
+        if type.hasPrefix("audio/") || ext(["mp3", "m4a", "wav", "aac", "ogg", "flac"]) { return .audio }
+        if type == "application/pdf" || ext(["pdf"]) { return .pdf }
+        if type.contains("zip") || type.contains("compressed") || ext(["zip", "gz", "tar", "7z", "rar"]) { return .archive }
+        if type.hasPrefix("text/") || ext(["txt", "log", "csv", "json", "md", "xml", "yaml", "yml"]) { return .text }
+        return .file
+    }
+
+    enum AttachmentKind {
+        case none, image, video, audio, pdf, archive, text, file
+
+        var systemImage: String {
+            switch self {
+            case .image: return "photo"
+            case .video: return "film"
+            case .audio: return "waveform"
+            case .pdf: return "doc.richtext"
+            case .archive: return "doc.zipper"
+            case .text: return "doc.text"
+            case .file, .none: return "doc"
+            }
+        }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -172,14 +247,4 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
         f.dateFormat = "MMM d, HH:mm"
         return f
     }()
-
-    /// A small subset of the ntfy emoji shortcode set (the common ones).
-    static let emojiMap: [String: String] = [
-        "warning": "⚠️", "white_check_mark": "✅", "x": "❌", "rotating_light": "🚨",
-        "fire": "🔥", "tada": "🎉", "heavy_check_mark": "✔️", "bell": "🔔",
-        "no_bell": "🔕", "loudspeaker": "📢", "computer": "💻", "skull": "💀",
-        "bug": "🐛", "lock": "🔒", "key": "🔑", "envelope": "✉️",
-        "partying_face": "🥳", "+1": "👍", "-1": "👎", "heart": "❤️",
-        "green_circle": "🟢", "red_circle": "🔴", "question": "❓", "information_source": "ℹ️",
-    ]
 }

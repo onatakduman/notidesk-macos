@@ -1,8 +1,9 @@
 import SwiftUI
 
+/// The message list of the selected topic (or of every topic), grouped by day,
+/// with a compose bar for quick replies to the topic.
 struct TopicFeedView: View {
     @Environment(AppState.self) private var app
-    let onPublish: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,55 +22,68 @@ struct TopicFeedView: View {
     }
 
     private func feed(_ messages: [NtfyMessage]) -> some View {
-        ScrollViewReader { proxy in
+        let days = Self.groupByDay(messages)
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(messages) { message in
-                        MessageRowView(message: message, showTopic: app.selectedSubscription == nil)
-                            .id(message.id)
+                LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
+                    ForEach(days, id: \.day) { group in
+                        Section {
+                            ForEach(group.messages) { message in
+                                MessageRowView(message: message, showTopic: app.selectedSubscription == nil)
+                                    .id(message.id)
+                            }
+                        } header: {
+                            DayHeader(day: group.day)
+                        }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-            .onChange(of: messages.count) {
-                if let last = messages.last {
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                }
-            }
-            .onAppear {
-                if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            // Newest is on top: open each topic at the top.
+            .onChange(of: app.selection) {
+                if let first = app.currentMessages.first { proxy.scrollTo(first.id, anchor: .top) }
             }
         }
+    }
+
+    private static func groupByDay(_ messages: [NtfyMessage]) -> [(day: Date, messages: [NtfyMessage])] {
+        let calendar = Calendar.current
+        var groups: [(day: Date, messages: [NtfyMessage])] = []
+        for message in messages {
+            let day = calendar.startOfDay(for: message.timestamp)
+            if groups.last?.day == day {
+                groups[groups.count - 1].messages.append(message)
+            } else {
+                groups.append((day, [message]))
+            }
+        }
+        return groups
     }
 
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "bell.badge")
-                .font(.system(size: 52))
+            Image(systemName: app.selectedSubscription == nil ? "tray" : "bell.badge")
+                .font(.system(size: 48))
                 .foregroundStyle(Brand.teal)
-            Text(app.selectedSubscription == nil ? "No notifications yet" : "You're subscribed to this topic")
-                .font(.title3).fontWeight(.medium)
-            Text("Messages published to this topic will appear here.")
-                .foregroundStyle(.secondary)
-            if app.selectedSubscription != nil {
-                VStack(spacing: 6) {
-                    Text("Try publishing from your terminal:")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Text(exampleCommand)
-                            .font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled)
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(exampleCommand, forType: .string)
-                        } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(10)
-                    .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                }
-                Button("Publish a notification", action: onPublish)
+            if app.manager.subscriptions.isEmpty {
+                Text("Subscribe to a topic to get started").font(.title3).fontWeight(.medium)
+                Text("Notidesk shows messages published to your ntfy topics and notifies you as they arrive.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+                Button("Subscribe to Topic…") { app.activeSheet = .subscribe }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Brand.teal)
+            } else if app.selectedSubscription == nil {
+                Text("No notifications yet").font(.title3).fontWeight(.medium)
+                Text("Messages from all your topics will appear here.").foregroundStyle(.secondary)
+            } else {
+                Text("No messages yet").font(.title3).fontWeight(.medium)
+                Text("Messages published to this topic will appear here.").foregroundStyle(.secondary)
+                exampleCommandBox
+                Button("Publish a Notification…") { app.activeSheet = .publish }
                     .buttonStyle(.borderedProminent)
                     .tint(Brand.teal)
             }
@@ -79,48 +93,93 @@ struct TopicFeedView: View {
         .padding()
     }
 
-    private var exampleCommand: String {
-        guard let sub = app.selectedSubscription else {
-            return "curl -d \"Hello world\" ntfy.sh/mytopic"
+    private var exampleCommandBox: some View {
+        VStack(spacing: 6) {
+            Text("Or publish from a terminal:").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(exampleCommand)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(exampleCommand, forType: .string)
+                } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.borderless)
+                .help("Copy command")
+            }
+            .padding(10)
+            .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         }
-        let host = URL(string: sub.serverUrl)?.host ?? sub.serverUrl
-        return "curl -d \"Backup successful 🎉\" \(host)/\(sub.topic)"
+    }
+
+    private var exampleCommand: String {
+        guard let sub = app.selectedSubscription, let url = app.topicURL(sub) else {
+            return "curl -d \"Hello\" ntfy.sh/mytopic"
+        }
+        let target = url.absoluteString.replacingOccurrences(of: "https://", with: "")
+        return "curl -d \"Backup successful 🎉\" \(target)"
     }
 }
 
+private struct DayHeader: View {
+    let day: Date
+
+    var body: some View {
+        Text(label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            .background(.regularMaterial, in: Capsule())
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+    }
+
+    private var label: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Today" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        let sameYear = calendar.isDate(day, equalTo: Date(), toGranularity: .year)
+        return day.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day()
+                                      : .dateTime.month(.wide).day().year())
+    }
+}
+
+/// Quick publish to the selected topic.
 struct ComposeBar: View {
     @Environment(AppState.self) private var app
     @State private var text = ""
     @State private var title = ""
     @State private var tags = ""
-    @State private var priorityIndex = 2
+    @State private var priority = 3
     @State private var expanded = false
+    @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             if expanded {
                 HStack(spacing: 8) {
-                    TextField("Title (optional)", text: $title).textFieldStyle(.roundedBorder)
-                    TextField("Tags, comma-separated", text: $tags).textFieldStyle(.roundedBorder)
-                    Picker("Priority", selection: $priorityIndex) {
-                        Text("Min").tag(0); Text("Low").tag(1); Text("Default").tag(2)
-                        Text("High").tag(3); Text("Max").tag(4)
-                    }
-                    .pickerStyle(.menu).labelsHidden().frame(width: 110)
+                    TextField("Title", text: $title, prompt: Text("Title (optional)"))
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Tags", text: $tags, prompt: Text("Tags, e.g. warning,backup"))
+                        .textFieldStyle(.roundedBorder)
+                    PriorityPicker(priority: $priority)
+                        .labelsHidden()
+                        .frame(width: 120)
                 }
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Button {
-                    withAnimation { expanded.toggle() }
+                    withAnimation(.snappy) { expanded.toggle() }
                 } label: {
-                    Image(systemName: expanded ? "chevron.down" : "slider.horizontal.3")
+                    Image(systemName: expanded ? "chevron.down.circle" : "slider.horizontal.3")
                 }
                 .buttonStyle(.borderless)
-                .help("More options")
+                .help(expanded ? "Hide options" : "Title, tags and priority")
+                .padding(.bottom, 4)
 
-                TextField("Type a message…", text: $text, axis: .vertical)
+                TextField("Message", text: $text, prompt: Text("Message to this topic…"), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...4)
+                    .lineLimit(1...5)
                     .onSubmit(send)
 
                 Button(action: send) {
@@ -128,7 +187,12 @@ struct ComposeBar: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Brand.teal)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Publish (⌘↩)")
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
         }
         .padding(12)
@@ -137,17 +201,37 @@ struct ComposeBar: View {
 
     private func send() {
         guard let sub = app.selectedSubscription else { return }
-        let body = text.trimmingCharacters(in: .whitespaces)
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         let titleValue = title.trimmingCharacters(in: .whitespaces)
         let tagsValue = tags.trimmingCharacters(in: .whitespaces)
         text = ""
+        error = nil
         Task {
-            await app.manager.publishQuick(
+            let result = await app.manager.publish(PublishOptions(
                 serverUrl: sub.serverUrl, topic: sub.topic, message: body,
-                title: titleValue.isEmpty ? nil : titleValue,
-                priority: priorityIndex + 1,
-                tags: tagsValue.isEmpty ? nil : tagsValue)
+                title: titleValue.isEmpty ? nil : titleValue, priority: priority,
+                tags: tagsValue.isEmpty ? nil : tagsValue,
+                authMode: sub.authMode, token: sub.token, username: sub.username, password: sub.password))
+            if !result.success {
+                error = "Couldn't publish: \(result.error ?? "unknown error")"
+                if text.isEmpty { text = body }
+            }
+        }
+    }
+}
+
+/// ntfy's five priorities.
+struct PriorityPicker: View {
+    @Binding var priority: Int
+
+    var body: some View {
+        Picker("Priority", selection: $priority) {
+            Text("Min").tag(1)
+            Text("Low").tag(2)
+            Text("Default").tag(3)
+            Text("High").tag(4)
+            Text("Urgent").tag(5)
         }
     }
 }

@@ -1,54 +1,110 @@
 import SwiftUI
 
+/// The app's Settings window (⌘,), laid out as standard macOS preference tabs.
 struct SettingsView: View {
-    @Environment(AppState.self) private var app
-    @State private var editingCredential: ServerCredential?
-    @State private var showCredentialEditor = false
+    enum Tab: String, Hashable { case general, notifications, accounts, about }
 
-    /// A binding over a single AppSettings field that persists on change.
-    private func bind<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
-        Binding(
-            get: { app.settings[keyPath: keyPath] },
-            set: { newValue in app.updateSettings { $0[keyPath: keyPath] = newValue } }
-        )
-    }
+    @Environment(AppState.self) private var app
+    @State private var tab: Tab = .general
 
     var body: some View {
-        ScrollViewReader { proxy in
-            form
-                #if DEBUG
-                .task {
-                    // Screenshot/testing aid: `-NotideskScrollToSupport YES`.
-                    guard UserDefaults.standard.bool(forKey: "NotideskScrollToSupport") else { return }
-                    try? await Task.sleep(for: .seconds(1.5))
-                    proxy.scrollTo("support", anchor: .bottom)
-                }
-                #endif
+        TabView(selection: $tab) {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Tab.general)
+            NotificationSettings()
+                .tabItem { Label("Notifications", systemImage: "bell.badge") }
+                .tag(Tab.notifications)
+            AccountSettings()
+                .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
+                .tag(Tab.accounts)
+            AboutSettings()
+                .tabItem { Label("About", systemImage: "heart") }
+                .tag(Tab.about)
+        }
+        .frame(width: 520)
+        .frame(minHeight: 360)
+        .task {
+            await app.notifications.refreshPermission()
+            #if DEBUG
+            // Screenshot/testing aid: `-NotideskSettingsTab notifications`.
+            if let raw = UserDefaults.standard.string(forKey: "NotideskSettingsTab"),
+               let t = Tab(rawValue: raw) { tab = t }
+            #endif
         }
     }
+}
 
-    private var form: some View {
+/// A binding over a single AppSettings field that persists on change.
+@MainActor
+private func settingBinding<T>(_ app: AppState, _ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+    Binding(
+        get: { app.settings[keyPath: keyPath] },
+        set: { newValue in app.updateSettings { $0[keyPath: keyPath] = newValue } }
+    )
+}
+
+// MARK: - General
+
+private struct GeneralSettings: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
         Form {
-            Section("General") {
-                TextField("Default server URL", text: bind(\.defaultServerUrl))
-                Picker("Appearance", selection: bind(\.theme)) {
+            Section {
+                Toggle("Open at login", isOn: settingBinding(app, \.launchAtLogin))
+                Toggle("Keep running in the menu bar when the window closes",
+                       isOn: settingBinding(app, \.minimizeToTrayOnClose))
+                Picker("Appearance", selection: settingBinding(app, \.theme)) {
                     Text("System").tag("Default")
                     Text("Light").tag("Light")
                     Text("Dark").tag("Dark")
                 }
-                Toggle("Keep running in the menu bar when window is closed",
-                       isOn: bind(\.minimizeToTrayOnClose))
-                Toggle("Launch at login", isOn: bind(\.launchAtLogin))
-                Stepper(value: bind(\.maxHistory), in: 50...100_000, step: 50) {
-                    Text("Keep up to \(app.settings.maxHistory) messages")
-                }
             }
+            Section {
+                TextField("Default server", text: settingBinding(app, \.defaultServerUrl),
+                          prompt: Text("https://ntfy.sh"))
+                Picker("Message history", selection: settingBinding(app, \.maxHistory)) {
+                    ForEach([100, 500, 1000, 5000, 10_000], id: \.self) { n in
+                        Text("Keep \(n.formatted()) messages").tag(n)
+                    }
+                    if ![100, 500, 1000, 5000, 10_000].contains(app.settings.maxHistory) {
+                        Text("Keep \(app.settings.maxHistory.formatted()) messages")
+                            .tag(app.settings.maxHistory)
+                    }
+                }
+            } footer: {
+                Text("The default server is pre-filled when you subscribe or publish.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
 
-            Section("Notifications") {
+// MARK: - Notifications
+
+private struct NotificationSettings: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        Form {
+            Section {
+                PermissionRow(notifications: app.notifications)
+            }
+            Section {
                 Toggle("Show notifications for incoming messages",
-                       isOn: bind(\.notificationsEnabled))
+                       isOn: settingBinding(app, \.notificationsEnabled))
+                Picker("Only notify for", selection: settingBinding(app, \.minNotificationPriority)) {
+                    Text("All messages").tag(1)
+                    Text("Low priority and above").tag(2)
+                    Text("Default priority and above").tag(3)
+                    Text("High priority and above").tag(4)
+                    Text("Urgent only").tag(5)
+                }
+                .disabled(!app.settings.notificationsEnabled)
                 HStack {
-                    Picker("Sound", selection: bind(\.notificationSound)) {
+                    Picker("Sound", selection: settingBinding(app, \.notificationSound)) {
                         ForEach(NotificationService.sounds, id: \.key) { entry in
                             Text(entry.label).tag(entry.key)
                         }
@@ -57,89 +113,155 @@ struct SettingsView: View {
                         app.notifications.previewSound(app.settings.notificationSound)
                     } label: { Image(systemName: "play.circle") }
                     .buttonStyle(.borderless)
-                    .help("Preview sound")
+                    .help("Play sound")
                 }
-                Picker("Minimum priority", selection: minPriorityBinding) {
-                    Text("Min").tag(1); Text("Low").tag(2); Text("Default").tag(3)
-                    Text("High").tag(4); Text("Max").tag(5)
-                }
+                .disabled(!app.settings.notificationsEnabled)
+            } footer: {
+                Text("Low and minimum priority messages arrive quietly, without a sound. "
+                     + "Urgent messages can break through Focus if you allow time-sensitive notifications.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-
-            Section("Subscribed topics") {
-                if app.manager.subscriptions.isEmpty {
-                    Text("No subscriptions yet.").foregroundStyle(.secondary)
-                } else {
-                    ForEach(app.manager.subscriptions) { sub in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(sub.displayLabel).fontWeight(.medium)
-                                Text(sub.displayName).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Unsubscribe", role: .destructive) { app.unsubscribe(sub) }
-                        }
+            Section {
+                HStack {
+                    Button("Send Test Notification") {
+                        app.notifications.sendTest(soundKey: app.settings.notificationSound)
                     }
+                    Spacer()
+                    Button("Notification Settings…") { app.notifications.openSystemSettings() }
                 }
             }
+        }
+        .formStyle(.grouped)
+    }
+}
 
-            Section("Authentication") {
+/// Shows whether macOS lets Notidesk display notifications, with a fix-it button.
+private struct PermissionRow: View {
+    let notifications: NotificationService
+
+    var body: some View {
+        switch notifications.permission {
+        case .authorized where notifications.alertsVisible:
+            Label("Notifications are on", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(Brand.green)
+        case .authorized:
+            warning("Notifications are delivered silently",
+                    detail: "The alert style is set to None in System Settings, so banners don't appear.")
+        case .denied:
+            warning("Notifications are turned off for Notidesk",
+                    detail: "Turn on “Allow notifications” in System Settings to see incoming messages.")
+        case .notDetermined:
+            HStack {
+                Label("Notidesk hasn't asked to show notifications yet", systemImage: "bell")
+                Spacer()
+                Button("Allow…") { Task { await notifications.requestIfNeeded() } }
+            }
+        case .unknown:
+            Label("Checking notification permission…", systemImage: "bell")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func warning(_ title: String, detail: String) -> some View {
+        HStack(alignment: .top) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(.medium)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Open System Settings") { notifications.openSystemSettings() }
+        }
+    }
+}
+
+// MARK: - Accounts
+
+private struct AccountSettings: View {
+    @Environment(AppState.self) private var app
+    /// Drives the editor sheet. `.sheet(item:)` hands the sheet the value it was
+    /// opened with, so the fields are filled in when editing.
+    @State private var editor: CredentialEditorSheet.Target?
+
+    var body: some View {
+        Form {
+            Section {
                 if app.settings.credentials.isEmpty {
-                    Text("No saved accounts. Add one to use as fallback auth for a server.")
-                        .foregroundStyle(.secondary)
+                    Text("No accounts yet.").foregroundStyle(.secondary)
                 } else {
                     ForEach(app.settings.credentials) { cred in
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text(cred.displayName).fontWeight(.medium)
-                                Text(cred.authMode == .token ? "Access token" : "Username & password")
-                                    .font(.caption).foregroundStyle(.secondary)
+                            Image(systemName: cred.authMode == .token ? "key.fill" : "person.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(cred.hostLabel).fontWeight(.medium)
+                                Text(cred.authSummary).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("Edit") {
-                                editingCredential = cred
-                                showCredentialEditor = true
-                            }
+                            Button("Edit…") { editor = .edit(cred) }
+                            Button(role: .destructive) {
+                                app.updateSettings { $0.credentials.removeAll { $0.id == cred.id } }
+                            } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Remove account")
+                        }
+                        .contextMenu {
+                            Button("Edit…") { editor = .edit(cred) }
                             Button("Remove", role: .destructive) {
                                 app.updateSettings { $0.credentials.removeAll { $0.id == cred.id } }
                             }
                         }
                     }
                 }
-                Button {
-                    editingCredential = nil
-                    showCredentialEditor = true
-                } label: { Label("Add user", systemImage: "plus") }
+            } header: {
+                Text("Accounts")
+            } footer: {
+                Text("Sign in to servers that need it. Topics on that server use this account "
+                     + "unless the topic has its own sign-in.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-
-            if app.supporter.isSupporter || app.supporter.isAvailable {
-                SupporterSection(store: app.supporter).id("support")
-            }
-
             Section {
-                HStack {
-                    Text("Notidesk").fontWeight(.medium)
-                    Spacer()
-                    Text("Version \(appVersion)").foregroundStyle(.secondary)
-                }
+                Button { editor = .add } label: { Label("Add Account…", systemImage: "plus") }
             }
         }
         .formStyle(.grouped)
-        .sheet(isPresented: $showCredentialEditor) {
-            CredentialEditorSheet(editing: editingCredential)
+        .sheet(item: $editor) { target in
+            CredentialEditorSheet(target: target)
         }
+    }
+}
+
+// MARK: - About
+
+private struct AboutSettings: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Notidesk").font(.title3).fontWeight(.semibold)
+                        Text("Version \(appVersion)").foregroundStyle(.secondary)
+                        Text("A desktop client for ntfy.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Link("ntfy documentation", destination: URL(string: "https://docs.ntfy.sh")!)
+            }
+            if app.supporter.isSupporter || app.supporter.isAvailable {
+                SupporterSection(store: app.supporter)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private var appVersion: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(short) (\(build))"
-    }
-
-    private var minPriorityBinding: Binding<Int> {
-        Binding(
-            get: { app.settings.minNotificationPriority },
-            set: { newValue in app.updateSettings { $0.minNotificationPriority = newValue } }
-        )
     }
 }
 

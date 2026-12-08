@@ -1,6 +1,22 @@
 import Foundation
 import SwiftUI
+import AppKit
 import Observation
+
+/// Sheets presented over the main window.
+enum ActiveSheet: Identifiable {
+    case subscribe
+    case editSubscription(Subscription)
+    case publish
+
+    var id: String {
+        switch self {
+        case .subscribe: return "subscribe"
+        case .editSubscription(let sub): return "edit-\(sub.id)"
+        case .publish: return "publish"
+        }
+    }
+}
 
 /// Which sidebar entry is selected.
 enum NavSelection: Hashable {
@@ -9,20 +25,23 @@ enum NavSelection: Hashable {
 }
 
 /// Central app coordinator. Owns the services and the shell UI state (sidebar
-/// selection, unread badges, settings pane), wires incoming messages to the
-/// notification pipeline, and persists settings changes.
+/// selection, unread badges), wires incoming messages to the notification
+/// pipeline, and persists settings changes.
 @MainActor
 @Observable
 final class AppState {
     @ObservationIgnored let persistence: PersistenceService
     let manager: SubscriptionManager
-    @ObservationIgnored let notifications: NotificationService
+    let notifications: NotificationService
     let supporter = SupporterStore()
 
     var settings: AppSettings
     var selection: NavSelection = .all
-    var showSettings = false
-    var unreadCounts: [String: Int] = [:]
+    /// The sheet shown over the main window (also driven by menu commands).
+    var activeSheet: ActiveSheet?
+    var unreadCounts: [String: Int] = [:] {
+        didSet { updateBadge() }
+    }
 
     init() {
         let persistence = PersistenceService()
@@ -33,48 +52,80 @@ final class AppState {
 
         manager.credentialsProvider = { [weak self] in self?.settings.credentials ?? [] }
         manager.onMessage = { [weak self] msg in self?.handleIncoming(msg) }
-        notifications.onActivate = { ShowMainWindow.shared.action?() }
+        notifications.onOpenTopic = { [weak self] server, topic in self?.openTopic(server: server, topic: topic) }
+        notifications.authHeaderProvider = { [weak self] server in self?.authHeader(for: server) }
 
         notifications.register()
         manager.initialize(maxHistory: settings.maxHistory)
         LoginItemService.setEnabled(settings.launchAtLogin)
-        #if DEBUG
-        // Screenshot/testing aid: `-NotideskShowSettings YES` opens Settings at launch.
-        if UserDefaults.standard.bool(forKey: "NotideskShowSettings") { showSettings = true }
-        #endif
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                await self.notifications.refreshPermission()
+                self.markSelectionRead()
+            }
+        }
     }
 
     // MARK: - Incoming messages
 
     private func handleIncoming(_ message: NtfyMessage) {
-        // Unread badges for topics that aren't currently being viewed.
-        if let sub = manager.subscriptions.first(where: {
-            $0.topic == message.topic && ServerCredential.sameServer($0.serverUrl, message.serverUrl)
-        }) {
-            if selection != .topic(sub.id) || showSettings {
-                unreadCounts[sub.id, default: 0] += 1
-            }
+        let sub = subscription(server: message.serverUrl, topic: message.topic)
+
+        // Unread badge unless the topic is on screen right now.
+        if let sub {
+            let onScreen = NSApp.isActive && selection == .topic(sub.id) && MainWindowTracker.shared.isVisible
+            if !onScreen { unreadCounts[sub.id, default: 0] += 1 }
         }
 
-        guard settings.notificationsEnabled else { return }
-        guard message.priority >= settings.minNotificationPriority else { return }
+        guard settings.notificationsEnabled,
+              message.priority >= settings.minNotificationPriority,
+              sub?.isMuted != true else { return }
 
-        // Per-topic mute.
-        let muted = manager.subscriptions.contains {
-            $0.topic == message.topic &&
-            ServerCredential.sameServer($0.serverUrl, message.serverUrl) && $0.isMuted
+        notifications.show(message, topicLabel: sub?.displayLabel ?? message.topic,
+                           soundKey: settings.notificationSound)
+    }
+
+    private func subscription(server: String, topic: String) -> Subscription? {
+        manager.subscriptions.first {
+            $0.topic == topic && ServerCredential.sameServer($0.serverUrl, server)
         }
-        if muted { return }
+    }
 
-        notifications.show(message, soundKey: settings.notificationSound)
+    /// The Authorization header used for a server: a subscription's own auth
+    /// first, then a saved account.
+    func authHeader(for server: String) -> String? {
+        if let header = manager.subscriptions
+            .first(where: { ServerCredential.sameServer($0.serverUrl, server) && $0.authMode != .none })?
+            .authorizationHeader() { return header }
+        return settings.credentials
+            .first { ServerCredential.sameServer($0.serverUrl, server) }?
+            .authorizationHeader()
     }
 
     // MARK: - Selection
 
     func select(_ sel: NavSelection) {
         selection = sel
-        showSettings = false
-        if case .topic(let id) = sel { unreadCounts[id] = nil }
+        markSelectionRead()
+    }
+
+    /// Opens the main window on a topic (notification click).
+    func openTopic(server: String, topic: String) {
+        if let sub = subscription(server: server, topic: topic) {
+            select(.topic(sub.id))
+        }
+        ShowMainWindow.shared.action?()
+    }
+
+    func markSelectionRead() {
+        guard case .topic(let id) = selection else { return }
+        unreadCounts[id] = nil
+        if let sub = selectedSubscription {
+            notifications.removeDelivered(serverUrl: sub.serverUrl, topic: sub.topic)
+        }
     }
 
     var selectedSubscription: Subscription? {
@@ -85,7 +136,7 @@ final class AppState {
     }
 
     var currentMessages: [NtfyMessage] {
-        // manager.messages is newest-first; show chronologically (oldest at top).
+        // Newest first, like ntfy's web and Android apps.
         let all = manager.messages
         let filtered: [NtfyMessage]
         if let sub = selectedSubscription {
@@ -95,15 +146,17 @@ final class AppState {
         } else {
             filtered = all
         }
-        return filtered.reversed()
-    }
-
-    var windowTitle: String {
-        if let sub = selectedSubscription { return "\(sub.displayLabel) — Notidesk" }
-        return "Notidesk"
+        return filtered
     }
 
     func unread(for sub: Subscription) -> Int { unreadCounts[sub.id] ?? 0 }
+
+    var totalUnread: Int { unreadCounts.values.reduce(0, +) }
+
+    private func updateBadge() {
+        let total = unreadCounts.values.reduce(0, +)
+        NSApp?.dockTile.badgeLabel = total > 0 ? String(total) : nil
+    }
 
     // MARK: - Topic actions
 
@@ -127,7 +180,15 @@ final class AppState {
     func unsubscribe(_ sub: Subscription) {
         manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
         manager.removeSubscription(sub)
+        unreadCounts[sub.id] = nil
         if selectedSubscription?.id == sub.id { selection = .all }
+    }
+
+    /// The topic's web URL, e.g. https://ntfy.sh/alerts.
+    func topicURL(_ sub: Subscription) -> URL? {
+        var base = sub.serverUrl
+        while base.hasSuffix("/") { base.removeLast() }
+        return URL(string: "\(base)/\(sub.topic)")
     }
 
     // MARK: - Settings
@@ -168,7 +229,8 @@ final class AppState {
     }
 }
 
-/// Lets non-SwiftUI callers (notification taps, dock reopen) bring the window forward.
+/// Lets non-SwiftUI callers (notification clicks, dock reopen) bring the window forward.
+@MainActor
 final class ShowMainWindow {
     static let shared = ShowMainWindow()
     var action: (() -> Void)?

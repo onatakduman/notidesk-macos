@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import Network
 import Observation
 
 /// Owns all subscription streaming connections and the shared message history.
@@ -26,6 +28,13 @@ final class SubscriptionManager {
 
     @ObservationIgnored private let persistence: PersistenceService
     @ObservationIgnored private var streamTasks: [String: Task<Void, Never>] = [:]
+    /// One token per running stream loop. A loop only reports status while its
+    /// token is current, so a stopped loop can't overwrite a restarted one's state.
+    @ObservationIgnored private var streamTokens: [String: UUID] = [:]
+    @ObservationIgnored private var subscriptionsSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var networkWasDown = false
     @ObservationIgnored private var seenMessageIds: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var maxHistory = 1000
@@ -42,7 +51,9 @@ final class SubscriptionManager {
 
     private let streamSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 300       // keepalives (~45s) reset this
+        // ntfy sends a keepalive every ~45s. If nothing arrives for this long the
+        // connection is dead (e.g. a silently dropped NAT mapping): fail and reconnect.
+        config.timeoutIntervalForRequest = 100
         config.timeoutIntervalForResource = .infinity
         config.waitsForConnectivity = true
         return URLSession(configuration: config)
@@ -63,6 +74,40 @@ final class SubscriptionManager {
         subscriptions = persistence.loadSubscriptions()
         messages = persistence.loadMessages()
         seenMessageIds = Set(messages.map(\.id).filter { !$0.isEmpty })
+        startAll()
+        observeSystemEvents()
+    }
+
+    /// Reconnects every stream after the Mac wakes from sleep or the network comes
+    /// back, instead of waiting for the old (dead) connections to time out.
+    private func observeSystemEvents() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconnectAll(reason: "wake") }
+        }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor in self?.networkChanged(up: up) }
+        }
+        monitor.start(queue: DispatchQueue(label: "Notidesk.NetworkMonitor"))
+        pathMonitor = monitor
+    }
+
+    private func networkChanged(up: Bool) {
+        if !up {
+            networkWasDown = true
+        } else if networkWasDown {
+            networkWasDown = false
+            reconnectAll(reason: "network")
+        }
+    }
+
+    /// Restarts all streams; each resumes from its last message.
+    func reconnectAll(reason: String) {
+        NSLog("Notidesk: reconnecting all streams (\(reason))")
+        stopAll()
         startAll()
     }
 
@@ -92,11 +137,19 @@ final class SubscriptionManager {
     /// Replaces a subscription's config and restarts its stream.
     func applyEdit(_ sub: Subscription) {
         stop(sub)
+        var updated = sub
         if let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) {
-            subscriptions[idx] = sub
+            // Same server and topic: keep the resume point the editor didn't see.
+            let old = subscriptions[idx]
+            if ServerCredential.sameServer(old.serverUrl, sub.serverUrl), old.topic == sub.topic {
+                updated.lastMessageId = old.lastMessageId
+            } else {
+                updated.lastMessageId = nil
+            }
+            subscriptions[idx] = updated
         }
         saveSubscriptions()
-        start(sub)
+        start(updated)
     }
 
     /// Toggles per-topic mute. Muted topics still stream and record history.
@@ -123,58 +176,93 @@ final class SubscriptionManager {
     func stopAll() {
         for task in streamTasks.values { task.cancel() }
         streamTasks.removeAll()
+        streamTokens.removeAll()
     }
 
     private func start(_ sub: Subscription) {
         guard !sub.topic.isEmpty, streamTasks[sub.id] == nil else { return }
         let id = sub.id
+        let token = UUID()
+        streamTokens[id] = token
         streamTasks[id] = Task { [weak self] in
-            await self?.streamLoop(subId: id)
+            await self?.streamLoop(subId: id, token: token)
         }
     }
 
     private func stop(_ sub: Subscription) {
         streamTasks[sub.id]?.cancel()
         streamTasks[sub.id] = nil
-        setStatus(sub.id, .disconnected, nil)
+        streamTokens[sub.id] = nil
+        statuses[sub.id] = .disconnected
+        lastErrors[sub.id] = nil
     }
 
     // MARK: - Streaming
 
-    private func streamLoop(subId: String) async {
+    private func streamLoop(subId: String, token: UUID) async {
         var attempt = 0
-        // Resume after the newest message we already have for this topic, so
-        // messages published while the app was closed or offline are fetched.
-        var sinceId: String? = subscriptions.first(where: { $0.id == subId }).flatMap { sub in
-            messages.first { $0.topic == sub.topic && ServerCredential.sameServer($0.serverUrl, sub.serverUrl) && !$0.id.isEmpty }?.id
+        func report(_ status: ConnectionStatus, _ error: String?) {
+            guard streamTokens[subId] == token else { return }
+            setStatus(subId, status, error)
         }
 
         while !Task.isCancelled {
             guard let sub = subscriptions.first(where: { $0.id == subId }) else { break }
-            setStatus(subId, .connecting, nil)
+            report(.connecting, nil)
+            var opened = false
             do {
-                try await streamOnce(sub: sub, sinceId: sinceId) { sinceId = $0 }
-                attempt = 0  // clean end of stream — reconnect promptly
+                try await streamOnce(sub: sub, sinceId: resumePoint(for: sub)) {
+                    opened = true
+                    report(.connected, nil)
+                }
             } catch is CancellationError {
                 break
+            } catch let error as URLError where error.code == .cancelled {
+                break
             } catch {
-                setStatus(subId, .error, error.localizedDescription)
+                NSLog("Notidesk: stream \(sub.displayName) failed: \(error.localizedDescription)")
+                report(.error, error.localizedDescription)
             }
 
             if Task.isCancelled { break }
 
-            attempt = min(attempt + 1, 6)
-            let delaySeconds = min(30, Int(pow(2.0, Double(attempt))))
+            // A connection that got as far as "open" was healthy: start backing off
+            // from scratch. Repeated failures back off up to 60s.
+            attempt = opened ? 1 : min(attempt + 1, 6)
+            let delaySeconds = min(60, Int(pow(2.0, Double(attempt))))
+            if !opened { report(.error, lastErrors[subId] ?? "Reconnecting…") }
             do {
                 try await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
             } catch {
                 break
             }
         }
-        setStatus(subId, .disconnected, nil)
+        report(.disconnected, nil)
     }
 
-    private func streamOnce(sub: Subscription, sinceId: String?, recordId: (String) -> Void) async throws {
+    /// Where a stream resumes: the persisted last message id, or for topics saved
+    /// by older versions, the newest message in history for that topic.
+    private func resumePoint(for sub: Subscription) -> String? {
+        if let id = sub.lastMessageId, !id.isEmpty { return id }
+        return messages.first {
+            $0.topic == sub.topic && ServerCredential.sameServer($0.serverUrl, sub.serverUrl) && !$0.id.isEmpty
+        }?.id
+    }
+
+    /// Remembers the newest message id for a subscription (saved debounced).
+    private func recordResumePoint(_ subId: String, _ messageId: String) {
+        guard !messageId.isEmpty, let idx = subscriptions.firstIndex(where: { $0.id == subId }),
+              subscriptions[idx].lastMessageId != messageId else { return }
+        subscriptions[idx].lastMessageId = messageId
+        subscriptionsSaveTask?.cancel()
+        subscriptionsSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            self?.saveSubscriptions()
+        }
+    }
+
+    private func streamOnce(sub: Subscription, sinceId: String?, onOpen: () -> Void) async throws {
         let base = sub.serverUrl.hasSuffix("/") ? String(sub.serverUrl.dropLast()) : sub.serverUrl
         let encodedTopic = sub.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sub.topic
         var urlString = "\(base)/\(encodedTopic)/json"
@@ -201,9 +289,9 @@ final class SubscriptionManager {
 
             switch msg.event {
             case "open":
-                setStatus(sub.id, .connected, nil)
+                onOpen()
             case "message":
-                if !msg.id.isEmpty { recordId(msg.id) }
+                recordResumePoint(sub.id, msg.id)
                 msg.serverUrl = sub.serverUrl
                 handleMessage(msg)
             default:

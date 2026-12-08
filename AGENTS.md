@@ -27,13 +27,17 @@ payments outside In-App Purchase in the App Store build.
 |---|---|
 | `NtfyDesktop/NtfyDesktopApp.swift` | `@main`, main window, menu-bar extra |
 | `NtfyDesktop/State/AppState.swift` | `@Observable` coordinator: selection, unread counts, settings |
-| `NtfyDesktop/Services/SubscriptionManager.swift` | ntfy streaming, `since=<id>` catch-up, own-message filter, publishing |
-| `NtfyDesktop/Services/NotificationService.swift` | `UserNotifications`, action routing |
+| `NtfyDesktop/Services/SubscriptionManager.swift` | ntfy streaming, `since=<lastMessageId>` catch-up, reconnect on wake/network change, own-message filter, publishing |
+| `NtfyDesktop/Services/NotificationService.swift` | `UserNotifications`: permission state, sounds, image attachments, action buttons, click routing |
+| `NtfyDesktop/Services/ActionRunner.swift` | ntfy action buttons (`view`, `http`, `copy`) |
+| `NtfyDesktop/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About |
+| `NtfyDesktop/Views/MessageText.swift` | Markdown rendering for message bodies |
+| `NtfyDesktop/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |
 | `NtfyDesktop/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
 | `NtfyDesktop/Views/` | SwiftUI views and sheets |
 | `NtfyDesktop/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
 | `Notidesk.storekit` | Local StoreKit test configuration, used by the shared scheme when you run from Xcode |
-| `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release |
+| `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release; manual run with `testflight=true` → TestFlight only |
 
 ## Fixing something
 
@@ -49,8 +53,11 @@ payments outside In-App Purchase in the App Store build.
      Delete that folder afterwards.
    - To test the Supporter purchase, run from Xcode (the scheme uses `Notidesk.storekit`; no
      real payment). The scheme also has two disabled launch arguments,
-     `-NotideskShowSettings YES` and `-NotideskScrollToSupport YES` (Debug builds only), that
-     open Settings and scroll to the Supporter section for screenshots.
+     `-NotideskShowSettings YES` and `-NotideskSettingsTab about` (Debug builds only), that
+     open Settings on a given tab (`general`, `notifications`, `accounts`, `about`).
+   - If notifications don't show, check Settings › Notifications first: it shows whether
+     macOS allows them. `/usr/bin/log show --predicate 'process == "Notidesk"'` lists
+     `Adding notification request` lines (in zsh, plain `log` is a shell builtin).
 4. Commit with an imperative subject and a body that explains why. No `Co-Authored-By` or
    `Claude-Session` trailers.
 
@@ -61,6 +68,8 @@ payments outside In-App Purchase in the App Store build.
 1. `main` contains the changes and is pushed.
 2. Optional dry run (no upload, no release): run the Release workflow by hand
    (`gh workflow run release.yml -f version=1.0.0`).
+   - TestFlight only (no tag, no GitHub Release):
+     `gh workflow run release.yml -f version=1.1.0 -f testflight=true`.
 3. Tag and push: `git tag -a v1.0.1 -m "Notidesk 1.0.1" && git push origin v1.0.1`.
 4. Watch: `gh run list --workflow release.yml --limit 1`, then `gh run watch <id> --exit-status`.
 5. The build appears in App Store Connect → TestFlight after processing. Submitting it for

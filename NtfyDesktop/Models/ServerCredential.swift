@@ -48,6 +48,21 @@ struct ServerCredential: Codable, Identifiable, Hashable {
         return "\(who) @ \(host)"
     }
 
+    /// The server's host name, e.g. "ntfy.example.com".
+    var hostLabel: String { URL(string: serverUrl)?.host ?? serverUrl }
+
+    /// How this account signs in, e.g. "alice" or "Access token".
+    var authSummary: String {
+        switch authMode {
+        case .token: return "Access token"
+        case .usernamePassword: return username.isEmpty ? "Username & password" : username
+        case .none: return "No sign-in"
+        }
+    }
+
+    /// Label for server pickers: "ntfy.example.com — alice".
+    var pickerLabel: String { "\(hostLabel) — \(authSummary)" }
+
     /// Builds the `Authorization` header value, or nil if not usable.
     func authorizationHeader() -> String? {
         buildAuthorizationHeader(mode: authMode, token: token, username: username, password: password)

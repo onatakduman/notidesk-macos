@@ -1,41 +1,74 @@
 import SwiftUI
 
-/// Add or edit a saved server credential (Settings > Authentication).
+/// Add or edit a saved server account (Settings › Accounts).
 struct CredentialEditorSheet: View {
+    enum Target: Identifiable {
+        case add
+        case edit(ServerCredential)
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case .edit(let c): return c.id
+            }
+        }
+    }
+
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    let editing: ServerCredential?
+    private let editing: ServerCredential?
 
-    @State private var server = "https://ntfy.sh"
-    @State private var authIndex = 1   // 0=Token, 1=User/Pass
-    @State private var token = ""
-    @State private var username = ""
-    @State private var password = ""
+    @State private var server: String
+    @State private var authMode: AuthMode
+    @State private var token: String
+    @State private var username: String
+    @State private var password: String
     @State private var error: String?
+
+    /// Fields are filled in the initializer, so they show their values on the
+    /// very first frame (filling them in onAppear left them blank).
+    init(target: Target) {
+        switch target {
+        case .add:
+            editing = nil
+            _server = State(initialValue: "")
+            _authMode = State(initialValue: .usernamePassword)
+            _token = State(initialValue: "")
+            _username = State(initialValue: "")
+            _password = State(initialValue: "")
+        case .edit(let c):
+            editing = c
+            _server = State(initialValue: c.serverUrl)
+            _authMode = State(initialValue: c.authMode == .token ? .token : .usernamePassword)
+            _token = State(initialValue: c.token)
+            _username = State(initialValue: c.username)
+            _password = State(initialValue: c.password)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(editing == nil ? "Add user" : "Edit user")
+            Text(editing == nil ? "Add Account" : "Edit Account")
                 .font(.title2).fontWeight(.semibold)
                 .padding([.horizontal, .top], 20)
 
             Form {
                 Section {
-                    TextField("Server URL", text: $server)
-                    Picker("Authentication", selection: $authIndex) {
-                        Text("Access token").tag(0)
-                        Text("Username & password").tag(1)
+                    TextField("Server", text: $server, prompt: Text(app.settings.defaultServerUrl))
+                    Picker("Sign in with", selection: $authMode) {
+                        Text("Username & password").tag(AuthMode.usernamePassword)
+                        Text("Access token").tag(AuthMode.token)
                     }
-                    if authIndex == 0 {
-                        SecureField("Access token (tk_…)", text: $token)
+                    .pickerStyle(.segmented)
+                    if authMode == .token {
+                        SecureField("Access token", text: $token, prompt: Text("tk_…"))
                     } else {
-                        TextField("Username", text: $username)
-                        SecureField("Password", text: $password)
+                        TextField("Username", text: $username, prompt: Text("Required"))
+                        SecureField("Password", text: $password, prompt: Text("Required"))
                     }
                 }
                 if let error {
-                    Text(error).foregroundStyle(.red).font(.callout)
+                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                 }
             }
             .formStyle(.grouped)
@@ -43,50 +76,54 @@ struct CredentialEditorSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }
+                Button(editing == nil ? "Add" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                     .tint(Brand.teal)
             }
             .padding(20)
         }
-        .frame(width: 440)
-        .onAppear {
-            guard let c = editing else {
-                server = app.settings.defaultServerUrl
-                return
-            }
-            server = c.serverUrl
-            authIndex = c.authMode == .token ? 0 : 1
-            token = c.token; username = c.username; password = c.password
-        }
+        .frame(width: 460)
     }
 
     private func save() {
-        let serverTrimmed = server.trimmingCharacters(in: .whitespaces)
+        var serverTrimmed = server.trimmingCharacters(in: .whitespaces)
+        if serverTrimmed.isEmpty { serverTrimmed = app.settings.defaultServerUrl }
+        if serverTrimmed.hasSuffix("/") { serverTrimmed.removeLast() }
         guard serverTrimmed.hasPrefix("http://") || serverTrimmed.hasPrefix("https://") else {
-            error = "Server URL must start with http:// or https://."
+            error = "The server must start with https:// or http://."
             return
         }
-        let mode: AuthMode = authIndex == 0 ? .token : .usernamePassword
-        if mode == .token && token.trimmingCharacters(in: .whitespaces).isEmpty {
-            error = "Access token is required."; return
+        if authMode == .token && token.trimmingCharacters(in: .whitespaces).isEmpty {
+            error = "Enter an access token."; return
         }
-        if mode == .usernamePassword && username.trimmingCharacters(in: .whitespaces).isEmpty {
-            error = "Username is required."; return
+        if authMode == .usernamePassword && username.trimmingCharacters(in: .whitespaces).isEmpty {
+            error = "Enter a username."; return
+        }
+        let duplicate = app.settings.credentials.contains {
+            $0.id != editing?.id && ServerCredential.sameServer($0.serverUrl, serverTrimmed)
+        }
+        if duplicate {
+            error = "There's already an account for this server."; return
         }
 
+        // Keep only the fields of the chosen sign-in method.
+        let tokenValue = authMode == .token ? token.trimmingCharacters(in: .whitespaces) : ""
+        let userValue = authMode == .usernamePassword ? username.trimmingCharacters(in: .whitespaces) : ""
+        let passValue = authMode == .usernamePassword ? password : ""
+
         app.updateSettings { settings in
-            if let existing = editing, let idx = settings.credentials.firstIndex(where: { $0.id == existing.id }) {
+            if let existing = editing,
+               let idx = settings.credentials.firstIndex(where: { $0.id == existing.id }) {
                 settings.credentials[idx].serverUrl = serverTrimmed
-                settings.credentials[idx].authMode = mode
-                settings.credentials[idx].token = token
-                settings.credentials[idx].username = username
-                settings.credentials[idx].password = password
+                settings.credentials[idx].authMode = authMode
+                settings.credentials[idx].token = tokenValue
+                settings.credentials[idx].username = userValue
+                settings.credentials[idx].password = passValue
             } else {
                 settings.credentials.append(ServerCredential(
-                    serverUrl: serverTrimmed, authMode: mode,
-                    token: token, username: username, password: password))
+                    serverUrl: serverTrimmed, authMode: authMode,
+                    token: tokenValue, username: userValue, password: passValue))
             }
         }
         dismiss()

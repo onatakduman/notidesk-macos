@@ -24,6 +24,10 @@ struct Subscription: Codable, Identifiable, Hashable {
     var isMuted: Bool = false
     /// Optional user-chosen display name that overrides the raw topic in the UI.
     var label: String?
+    /// Id of the newest message received on this topic. The stream resumes after
+    /// it (`since=`), so messages sent while the app was closed are fetched, and
+    /// deleting a message locally doesn't make it come back.
+    var lastMessageId: String?
 
     init(id: String = UUID().uuidString,
          serverUrl: String = "https://ntfy.sh",
@@ -57,6 +61,7 @@ struct Subscription: Codable, Identifiable, Hashable {
         password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         label = try c.decodeIfPresent(String.self, forKey: .label)
+        lastMessageId = try c.decodeIfPresent(String.self, forKey: .lastMessageId)
     }
 
     /// "topic@server" style display label, e.g. "alerts@ntfy.sh".

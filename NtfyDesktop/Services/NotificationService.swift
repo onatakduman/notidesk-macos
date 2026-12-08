@@ -1,22 +1,29 @@
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 import AppKit
+import Observation
 
 /// Raises native macOS notifications (`UNUserNotificationCenter`) for incoming
-/// ntfy messages, applies the configured sound, attaches icon/image previews and
-/// "view" action buttons, and routes activation (clicking a notification or its
-/// action buttons) back to the app.
+/// ntfy messages and routes clicks and action buttons back to the app.
+///
+/// Mirrors the ntfy clients: emoji tags prefix the title, min/low priority
+/// messages arrive silently, an image attachment (or the icon) is shown as a
+/// thumbnail, and up to three view/http/copy action buttons are offered.
+@MainActor
+@Observable
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
-    /// Selectable notification sounds: key -> (display label, system sound file
-    /// name in /System/Library/Sounds, nil = silent). Order drives the dropdown.
+    /// Selectable notification sounds: key -> (label, file in /System/Library/Sounds,
+    /// nil = silent). Order drives the picker.
     static let sounds: [(key: String, label: String, file: String?)] = [
         ("Default", "Default (Glass)", "Glass"),
         ("Ping", "Ping", "Ping"),
-        ("Note", "Note (Tink)", "Tink"),
+        ("Note", "Tink", "Tink"),
         ("Hero", "Hero", "Hero"),
         ("Submarine", "Submarine", "Submarine"),
         ("Funk", "Funk", "Funk"),
+        ("Pop", "Pop", "Pop"),
+        ("Purr", "Purr", "Purr"),
         ("Sosumi", "Sosumi", "Sosumi"),
         ("Silent", "Silent", nil),
     ]
@@ -25,157 +32,277 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         sounds.first { $0.key.caseInsensitiveCompare(key ?? "") == .orderedSame } ?? sounds[0]
     }
 
-    /// Called on the main thread when a notification (or its action) is activated.
-    /// Used to bring the main window forward.
-    var onActivate: (() -> Void)?
+    /// Whether macOS lets Notidesk show notifications.
+    enum Permission: Equatable {
+        case unknown, notDetermined, denied, authorized
+    }
 
-    private let center = UNUserNotificationCenter.current()
-    private var categories: [String: UNNotificationCategory] = [:]
-    private var registered = false
+    private(set) var permission: Permission = .unknown
+    /// False when the user set the alert style to "None" in System Settings.
+    private(set) var alertsVisible = true
 
-    /// Sets the delegate and requests authorization. Call once at startup.
+    /// Called when a notification body is clicked: (serverUrl, topic).
+    @ObservationIgnored var onOpenTopic: ((String, String) -> Void)?
+    /// Supplies an Authorization header for a server, used to download
+    /// attachments from protected servers.
+    @ObservationIgnored var authHeaderProvider: ((String) -> String?)?
+
+    @ObservationIgnored private let center = UNUserNotificationCenter.current()
+    @ObservationIgnored private var categoryIds: Set<String> = []
+    @ObservationIgnored private var registered = false
+
+    /// Sets the delegate and asks for permission if the user hasn't decided yet.
     func register() {
         guard !registered else { return }
         registered = true
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-            if let error { NSLog("Notification authorization failed: \(error.localizedDescription)") }
-            _ = granted
+        Task { await requestIfNeeded() }
+    }
+
+    /// Re-reads the permission (call when the app becomes active: the user may
+    /// have changed it in System Settings).
+    func refreshPermission() async {
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined: permission = .notDetermined
+        case .denied: permission = .denied
+        case .authorized, .provisional, .ephemeral: permission = .authorized
+        @unknown default: permission = .unknown
+        }
+        alertsVisible = settings.alertStyle != .none
+        NSLog("Notidesk notifications: permission=\(permission) alertStyle=\(settings.alertStyle.rawValue)")
+    }
+
+    func requestIfNeeded() async {
+        await refreshPermission()
+        guard permission == .notDetermined else { return }
+        do {
+            _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+        } catch {
+            NSLog("Notidesk notifications: authorization request failed: \(error.localizedDescription)")
+        }
+        await refreshPermission()
+    }
+
+    /// Opens Notidesk's page in System Settings > Notifications.
+    func openSystemSettings() {
+        let id = Bundle.main.bundleIdentifier ?? "com.onatakduman.notidesk"
+        let candidates = [
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)",
+            "x-apple.systempreferences:com.apple.preference.notifications",
+        ]
+        for s in candidates {
+            if let url = URL(string: s), NSWorkspace.shared.open(url) { return }
         }
     }
 
-    /// Builds and shows a notification for the given message.
-    func show(_ message: NtfyMessage, soundKey: String?) {
+    /// Shows a local sample notification so the user can check delivery and sound.
+    func sendTest(soundKey: String?) {
+        var message = NtfyMessage()
+        message.id = "test-\(UUID().uuidString)"
+        message.time = Int64(Date().timeIntervalSince1970)
+        message.event = "message"
+        message.topic = "Notidesk"
+        message.title = "Notifications work"
+        message.message = "This is how messages from your topics will appear."
+        message.tags = ["white_check_mark"]
+        show(message, topicLabel: "Notidesk", soundKey: soundKey)
+    }
+
+    // MARK: - Showing
+
+    /// Builds and shows a notification for a message.
+    func show(_ message: NtfyMessage, topicLabel: String, soundKey: String?) {
         let content = UNMutableNotificationContent()
-        content.title = message.emojiPrefix() + message.displayTitle
-        content.body = message.displayBody.isEmpty ? message.topic : message.displayBody
-        if message.hasTags {
-            content.subtitle = message.tagsDisplay
+        let title = (message.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        content.title = message.emojiPrefix() + (title.isEmpty ? topicLabel : title)
+        if !title.isEmpty { content.subtitle = topicLabel }
+
+        var body = message.plainBody
+        if body.isEmpty, message.hasAttachment { body = "📎 " + message.attachmentLabel }
+        if body.isEmpty { body = "New message" }
+        if !message.textTags.isEmpty {
+            body += "\n" + message.textTags.map { "#" + $0 }.joined(separator: " ")
         }
+        content.body = body
 
-        // Sound: silent or the system default chime (macOS plays the user's chosen
-        // notification sound for `.default`). The picker also drives the preview.
-        let entry = NotificationService.soundEntry(for: soundKey)
-        content.sound = entry.file == nil ? nil : .default
+        // ntfy: min and low priority arrive quietly, without sound.
+        if message.priority >= 3 { content.sound = sound(for: soundKey) }
+        content.interruptionLevel = message.priority <= 2 ? .passive : .active
+        content.relevanceScore = Double(message.priority) / 5.0
+        content.threadIdentifier = Self.threadId(message.serverUrl, message.topic)
 
-        // Stash routing info read back on activation.
-        var userInfo: [String: Any] = ["topic": message.topic]
-        if message.hasClick, let click = message.click {
-            userInfo["click"] = click
-        }
-
-        // "view"/"http" action buttons run on activation.
-        var actionMeta: [String: [String: String]] = [:]
-        if message.hasActions, let actions = message.actions {
-            var buttons: [UNNotificationAction] = []
-            for action in actions where buttons.count < 3 {
-                guard ActionRunner.isActionable(action), let urlString = action.url else { continue }
-                let id = "action\(buttons.count)"
-                actionMeta[id] = [
-                    "type": (action.action ?? "").lowercased(),
-                    "url": urlString,
-                    "method": action.method ?? "",
-                    "body": action.body ?? "",
-                ]
-                buttons.append(UNNotificationAction(identifier: id,
-                                                    title: action.label ?? "Open",
-                                                    options: [.foreground]))
-            }
-            if !buttons.isEmpty {
-                let categoryId = "ntfy.actions.\(abs(actionMeta.description.hashValue))"
-                let category = UNNotificationCategory(identifier: categoryId,
-                                                      actions: buttons,
-                                                      intentIdentifiers: [],
-                                                      options: [])
-                categories[categoryId] = category
-                center.setNotificationCategories(Set(categories.values))
-                content.categoryIdentifier = categoryId
-                userInfo["actions"] = actionMeta
-            }
+        var userInfo: [String: Any] = ["serverUrl": message.serverUrl, "topic": message.topic]
+        if let click = message.clickURL { userInfo["click"] = click.absoluteString }
+        if let category = registerActions(for: message, userInfo: &userInfo) {
+            content.categoryIdentifier = category
         }
         content.userInfo = userInfo
 
-        // Best-effort image: attachment image preferred, else the icon.
-        let imageURL = message.hasImageAttachment ? message.attachmentURL : message.iconURL
-        if let imageURL {
-            downloadAttachment(imageURL) { [weak self] attachment in
-                if let attachment { content.attachments = [attachment] }
-                self?.deliver(content)
+        let identifier = message.id.isEmpty ? UUID().uuidString : message.id
+        let imageURL: URL? = (message.hasImageAttachment && !message.attachmentExpired)
+            ? message.attachmentURL : message.iconURL
+
+        guard let imageURL else {
+            deliver(identifier, content)
+            return
+        }
+        let auth = authHeaderProvider?(message.serverUrl)
+        let mime = message.attachment?.type
+        Task {
+            if let attachment = await Self.downloadAttachment(imageURL, auth: auth, mimeType: mime) {
+                content.attachments = [attachment]
             }
-        } else {
-            deliver(content)
+            deliver(identifier, content)
         }
     }
 
-    private func deliver(_ content: UNMutableNotificationContent) {
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    private func deliver(_ identifier: String, _ content: UNMutableNotificationContent) {
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         center.add(request) { error in
-            if let error { NSLog("Show notification failed: \(error.localizedDescription)") }
-        }
-    }
-
-    /// Downloads a remote image to a temp file and wraps it as an attachment.
-    private func downloadAttachment(_ url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
-        let task = URLSession.shared.downloadTask(with: url) { tempURL, _, _ in
-            guard let tempURL else { completion(nil); return }
-            let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
-            let dest = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(ext)
-            do {
-                try FileManager.default.moveItem(at: tempURL, to: dest)
-                let attachment = try UNNotificationAttachment(identifier: UUID().uuidString, url: dest)
-                completion(attachment)
-            } catch {
-                completion(nil)
+            if let error {
+                NSLog("Notidesk notifications: delivery failed: \(error.localizedDescription)")
+            } else {
+                NSLog("Notidesk notifications: delivered \(identifier)")
             }
         }
-        task.resume()
     }
 
-    /// Plays the preview sound for a key (used by the Settings ▶ button).
-    func previewSound(_ key: String?) {
-        let entry = NotificationService.soundEntry(for: key)
-        guard let file = entry.file else { return }
-        if let sound = NSSound(named: NSSound.Name(file)) {
-            sound.stop()
-            sound.play()
+    /// Removes delivered notifications for a topic (after reading it in the app).
+    func removeDelivered(serverUrl: String, topic: String) {
+        let thread = Self.threadId(serverUrl, topic)
+        center.getDeliveredNotifications { [center] notes in
+            let ids = notes.filter { $0.request.content.threadIdentifier == thread }
+                .map(\.request.identifier)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
+    }
+
+    private static func threadId(_ serverUrl: String, _ topic: String) -> String {
+        var s = serverUrl.lowercased()
+        while s.hasSuffix("/") { s.removeLast() }
+        return s + "|" + topic
+    }
+
+    /// The notification sound for a key. A sandboxed app can't name system sounds
+    /// directly, so the chosen one is copied to the container's Library/Sounds
+    /// folder, where `UNNotificationSound(named:)` looks.
+    private func sound(for key: String?) -> UNNotificationSound? {
+        let entry = Self.soundEntry(for: key)
+        guard let file = entry.file else { return nil }
+        let name = "\(file).aiff"
+        let fm = FileManager.default
+        guard let library = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return .default }
+        let soundsDir = library.appendingPathComponent("Sounds", isDirectory: true)
+        let dest = soundsDir.appendingPathComponent(name)
+        if !fm.fileExists(atPath: dest.path) {
+            let source = URL(fileURLWithPath: "/System/Library/Sounds/\(name)")
+            do {
+                try fm.createDirectory(at: soundsDir, withIntermediateDirectories: true)
+                try fm.copyItem(at: source, to: dest)
+            } catch {
+                return .default
+            }
+        }
+        return UNNotificationSound(named: UNNotificationSoundName(name))
+    }
+
+    /// Registers a category with the message's action buttons (max three).
+    private func registerActions(for message: NtfyMessage, userInfo: inout [String: Any]) -> String? {
+        guard let actions = message.actions, !actions.isEmpty else { return nil }
+        var buttons: [UNNotificationAction] = []
+        var meta: [String: Data] = [:]
+        for action in actions where buttons.count < 3 {
+            guard ActionRunner.isActionable(action), let data = try? JSONEncoder().encode(action) else { continue }
+            let id = "action\(buttons.count)"
+            meta[id] = data
+            let opensSomething = (action.action ?? "").lowercased() == "view"
+            buttons.append(UNNotificationAction(identifier: id, title: action.label ?? "Open",
+                                                options: opensSomething ? [.foreground] : []))
+        }
+        guard !buttons.isEmpty else { return nil }
+        let categoryId = "ntfy." + buttons.map(\.title).joined(separator: "|")
+        if !categoryIds.contains(categoryId) {
+            categoryIds.insert(categoryId)
+            center.getNotificationCategories { [center] existing in
+                var all = existing
+                all.insert(UNNotificationCategory(identifier: categoryId, actions: buttons,
+                                                  intentIdentifiers: [], options: []))
+                center.setNotificationCategories(all)
+            }
+        }
+        userInfo["actions"] = meta
+        return categoryId
+    }
+
+    /// Downloads an image to a temp file and wraps it as a notification attachment.
+    private static func downloadAttachment(_ url: URL, auth: String?, mimeType: String?) async -> UNNotificationAttachment? {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
+        do {
+            let (tempURL, response) = try await URLSession.shared.download(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                // External icon hosts may reject an unexpected Authorization header.
+                return auth != nil ? await downloadAttachment(url, auth: nil, mimeType: mimeType) : nil
+            }
+            var ext = url.pathExtension.lowercased()
+            if ext.isEmpty || ext.count > 5 {
+                let type = (mimeType ?? response.mimeType ?? "image/png").lowercased()
+                ext = type.contains("jpeg") ? "jpg" : type.contains("gif") ? "gif"
+                    : type.contains("webp") ? "webp" : "png"
+            }
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+            try FileManager.default.moveItem(at: tempURL, to: dest)
+            return try UNNotificationAttachment(identifier: UUID().uuidString, url: dest)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Plays the preview sound for a key (Settings ▶ button).
+    func previewSound(_ key: String?) {
+        let entry = Self.soundEntry(for: key)
+        guard let file = entry.file, let sound = NSSound(named: NSSound.Name(file)) else { return }
+        sound.stop()
+        sound.play()
     }
 
     // MARK: - UNUserNotificationCenterDelegate
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // Show even while the app is in the foreground.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Show even while Notidesk is in the foreground.
         completionHandler([.banner, .list, .sound])
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        let actionId = response.actionIdentifier
+        let serverUrl = userInfo["serverUrl"] as? String ?? ""
+        let topic = userInfo["topic"] as? String ?? ""
+        let click = userInfo["click"] as? String
+        let actionData = (userInfo["actions"] as? [String: Data])?[actionId]
+        let requestId = response.notification.request.identifier
 
-        DispatchQueue.main.async { [weak self] in
-            self?.onActivate?()
-
-            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-                if let click = userInfo["click"] as? String { Self.open(click) }
-            } else if let actions = userInfo["actions"] as? [String: [String: String]],
-                      let meta = actions[response.actionIdentifier] {
-                if meta["type"] == "http" {
-                    ActionRunner.performHTTP(urlString: meta["url"], method: meta["method"], body: meta["body"])
-                } else if let url = meta["url"] {
-                    Self.open(url)
+        Task { @MainActor in
+            if actionId == UNNotificationDefaultActionIdentifier {
+                if let click, let url = URL(string: click), url.scheme != nil {
+                    NSWorkspace.shared.open(url)
+                } else {
+                    self.onOpenTopic?(serverUrl, topic)
+                }
+            } else if let actionData,
+                      let action = try? JSONDecoder().decode(NtfyAction.self, from: actionData) {
+                ActionRunner.run(action)
+                if action.clear == true {
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [requestId])
                 }
             }
             completionHandler()
         }
-    }
-
-    private static func open(_ urlString: String) {
-        guard let url = URL(string: urlString), url.scheme != nil else { return }
-        NSWorkspace.shared.open(url)
     }
 }
