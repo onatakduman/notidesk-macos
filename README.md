@@ -78,4 +78,4 @@ xcodebuild -project Notidesk.xcodeproj -scheme Notidesk -configuration Debug bui
 
 ## License
 
-Private. © Onat Akduman.
+MIT. See [LICENSE](LICENSE).

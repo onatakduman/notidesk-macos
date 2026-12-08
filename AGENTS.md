@@ -101,5 +101,5 @@ Agents never read, print or type any of these values; the user sets them with `g
   Admin), so this one is a regular certificate. The workflow imports it into a throwaway
   keychain and deletes it at the end. To replace it: Xcode → Settings → Accounts → Manage
   Certificates → + → Developer ID Application, export it from Keychain Access as `.p12`, then
-  `base64 -i cert.p12 | gh secret set DEVELOPER_ID_P12 --repo onatakduman/ntfy-desktop-macos`
-  and `gh secret set DEVELOPER_ID_P12_PASSWORD --repo onatakduman/ntfy-desktop-macos`.
+  `base64 -i cert.p12 | gh secret set DEVELOPER_ID_P12 --repo onatakduman/notidesk-macos`
+  and `gh secret set DEVELOPER_ID_P12_PASSWORD --repo onatakduman/notidesk-macos`.
