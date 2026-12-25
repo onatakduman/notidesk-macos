@@ -36,6 +36,7 @@ payments outside In-App Purchase in the App Store build.
 | `Notidesk/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
 | `Notidesk/Views/` | SwiftUI views and sheets |
 | `Notidesk/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
+| `Notidesk/Services/RevenueCatReporter.swift` | Reports a Supporter purchase to RevenueCat (SwiftPM `purchases-ios-spm`). StoreKit still sells and decides who is a supporter; the SDK starts only when there is a purchase to report, so it never runs for other users. The `appl_` key in it is public; the App Store In-App Purchase `.p8` key belongs only in the RevenueCat dashboard. The first release with a key set needs `PRIVACY.md` (Windows repo) and the App Privacy answers in App Store Connect (Purchase History) updated |
 | `Notidesk.storekit` | Local StoreKit test configuration, used by the shared scheme when you run from Xcode |
 | `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release; manual run with `testflight=true` → TestFlight only |
 

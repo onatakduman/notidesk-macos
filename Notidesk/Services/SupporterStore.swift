@@ -50,14 +50,21 @@ final class SupporterStore {
 
     func refreshEntitlement() async {
         var owned = false
+        var toReport: UInt64?
         for await entitlement in Transaction.currentEntitlements {
             if case .verified(let transaction) = entitlement,
                transaction.productID == Self.productID,
                transaction.revocationDate == nil {
                 owned = true
+                // Purchases against the local Notidesk.storekit file aren't real.
+                if transaction.environment != .xcode { toReport = transaction.id }
             }
         }
         isSupporter = owned
+        if let toReport {
+            // Not awaited: a slow RevenueCat must not hold up the purchase UI.
+            Task { await RevenueCatReporter.report(transactionID: toReport) }
+        }
     }
 
     func purchase() async {
