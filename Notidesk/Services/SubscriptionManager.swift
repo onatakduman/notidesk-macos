@@ -6,8 +6,8 @@ import Observation
 /// Owns all subscription streaming connections and the shared message history.
 /// Each active subscription runs a background task that streams the ntfy
 /// newline-delimited JSON endpoint, reconnecting with exponential backoff on
-/// failure. New messages are appended to `messages` (newest first) and surfaced
-/// via `onMessage`.
+/// failure. New messages are added to `messages` (newest first) and surfaced
+/// via `onMessages`.
 @MainActor
 @Observable
 final class SubscriptionManager {
@@ -20,9 +20,9 @@ final class SubscriptionManager {
     /// Per-subscription last error text (keyed by subscription id).
     private(set) var lastErrors: [String: String] = [:]
 
-    /// Raised on the main actor for each new "message" event that this app did
+    /// Raised on the main actor with new messages, oldest first, that this app did
     /// not publish itself (own messages are recorded in history only).
-    @ObservationIgnored var onMessage: ((NtfyMessage) -> Void)?
+    @ObservationIgnored var onMessages: (([NtfyMessage]) -> Void)?
     /// Supplies saved credentials for fallback auth resolution.
     @ObservationIgnored var credentialsProvider: () -> [ServerCredential] = { [] }
 
@@ -31,18 +31,26 @@ final class SubscriptionManager {
     /// One token per running stream loop. A loop only reports status while its
     /// token is current, so a stopped loop can't overwrite a restarted one's state.
     @ObservationIgnored private var streamTokens: [String: UUID] = [:]
-    @ObservationIgnored private var subscriptionsSaveTask: Task<Void, Never>?
+    /// Tokens of stream loops whose current connection got as far as "open".
+    @ObservationIgnored private var openedStreams: Set<UUID> = []
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
-    @ObservationIgnored private var networkWasDown = false
+    @ObservationIgnored private var lastPath: NWPath?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    /// Messages read from the streams, waiting to be added to history together.
+    @ObservationIgnored private var inbox: [(message: NtfyMessage, subId: String, token: UUID)] = []
+    @ObservationIgnored private var inboxTask: Task<Void, Never>?
     @ObservationIgnored private var seenMessageIds: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// When the oldest change that isn't on disk yet was made.
+    @ObservationIgnored private var unsavedSince: Date?
     @ObservationIgnored private var maxHistory = 1000
 
     // Own-message filter. Messages this app publishes are recorded in history but
     // don't notify. The stream copy can arrive before or after the publish
-    // response, so while a publish to a topic is in flight its incoming messages
-    // are held until the response names the new message id (or a timeout passes).
+    // response, so while a publish to a topic is in flight the notifications of its
+    // incoming messages are held until the response names the new message id (or a
+    // timeout passes). The messages themselves appear in history at once.
     private static let ownMessageHoldSeconds: UInt64 = 10
     private static let maxRememberedOwnIds = 500
     @ObservationIgnored private var ownMessageIds: Set<String> = []
@@ -53,7 +61,7 @@ final class SubscriptionManager {
         let config = URLSessionConfiguration.default
         // ntfy sends a keepalive every ~45s. If nothing arrives for this long the
         // connection is dead (e.g. a silently dropped NAT mapping): fail and reconnect.
-        config.timeoutIntervalForRequest = 100
+        config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = .infinity
         config.waitsForConnectivity = true
         return URLSession(configuration: config)
@@ -74,33 +82,51 @@ final class SubscriptionManager {
         subscriptions = persistence.loadSubscriptions()
         messages = persistence.loadMessages()
         seenMessageIds = Set(messages.map(\.id).filter { !$0.isEmpty })
+        // Topics saved by older versions have no resume point or time yet: take them
+        // from the newest message in history.
+        for idx in subscriptions.indices where subscriptions[idx].lastMessageTime == 0 {
+            guard let newest = newestMessage(for: subscriptions[idx]) else { continue }
+            if (subscriptions[idx].lastMessageId ?? newest.id) == newest.id {
+                subscriptions[idx].recordReceived(id: newest.id, time: newest.time)
+            }
+        }
         startAll()
         observeSystemEvents()
     }
 
-    /// Reconnects every stream after the Mac wakes from sleep or the network comes
-    /// back, instead of waiting for the old (dead) connections to time out.
+    /// Reconnects every stream after the Mac wakes from sleep or the network changes
+    /// (Wi-Fi, VPN, cable), instead of waiting for the old (dead) connections to time out.
     private func observeSystemEvents() {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconnectAll(reason: "wake") }
+            // Give the network a moment to come back.
+            MainActor.assumeIsolated { self?.requestReconnect(after: 3, reason: "wake") }
         }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let up = path.status == .satisfied
-            Task { @MainActor in self?.networkChanged(up: up) }
+            Task { @MainActor in self?.networkChanged(to: path) }
         }
         monitor.start(queue: DispatchQueue(label: "Notidesk.NetworkMonitor"))
         pathMonitor = monitor
     }
 
-    private func networkChanged(up: Bool) {
-        if !up {
-            networkWasDown = true
-        } else if networkWasDown {
-            networkWasDown = false
-            reconnectAll(reason: "network")
+    private func networkChanged(to path: NWPath) {
+        let previous = lastPath
+        lastPath = path
+        // The first update only reports the network the app started on. While offline
+        // there is nothing to reconnect to; the change that brings it back does it.
+        guard let previous, previous != path, path.status == .satisfied else { return }
+        requestReconnect(after: 2, reason: "network")
+    }
+
+    /// Coalesces bursts of wake and network events into one reconnect.
+    private func requestReconnect(after seconds: UInt64, reason: String) {
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            if Task.isCancelled { return }
+            self?.reconnectAll(reason: reason)
         }
     }
 
@@ -141,10 +167,12 @@ final class SubscriptionManager {
            subscriptions[idx].sameConnection(as: sub) {
             var updated = sub
             updated.lastMessageId = subscriptions[idx].lastMessageId
+            updated.lastMessageTime = subscriptions[idx].lastMessageTime
             subscriptions[idx] = updated
             saveSubscriptions()
             return
         }
+        flushInbox()
         stop(sub)
         var updated = sub
         if let idx = subscriptions.firstIndex(where: { $0.id == sub.id }) {
@@ -152,8 +180,10 @@ final class SubscriptionManager {
             let old = subscriptions[idx]
             if ServerCredential.sameServer(old.serverUrl, sub.serverUrl), old.topic == sub.topic {
                 updated.lastMessageId = old.lastMessageId
+                updated.lastMessageTime = old.lastMessageTime
             } else {
                 updated.lastMessageId = nil
+                updated.lastMessageTime = 0
             }
             subscriptions[idx] = updated
         }
@@ -183,6 +213,7 @@ final class SubscriptionManager {
     func startAll() { for sub in subscriptions { start(sub) } }
 
     func stopAll() {
+        flushInbox()
         for task in streamTasks.values { task.cancel() }
         streamTasks.removeAll()
         streamTokens.removeAll()
@@ -218,12 +249,9 @@ final class SubscriptionManager {
         while !Task.isCancelled {
             guard let sub = subscriptions.first(where: { $0.id == subId }) else { break }
             report(.connecting, nil)
-            var opened = false
+            openedStreams.remove(token)
             do {
-                try await streamOnce(sub: sub, sinceId: resumePoint(for: sub)) {
-                    opened = true
-                    report(.connected, nil)
-                }
+                try await streamOnce(sub: sub, sinceId: resumePoint(for: sub), token: token)
             } catch is CancellationError {
                 break
             } catch let error as URLError where error.code == .cancelled {
@@ -234,11 +262,14 @@ final class SubscriptionManager {
             }
 
             if Task.isCancelled { break }
+            // The next connection resumes after the messages read so far.
+            flushInbox()
 
             // A connection that got as far as "open" was healthy: start backing off
-            // from scratch. Repeated failures back off up to 60s.
+            // from scratch. Repeated failures back off up to 30s.
+            let opened = openedStreams.contains(token)
             attempt = opened ? 1 : min(attempt + 1, 6)
-            let delaySeconds = min(60, Int(pow(2.0, Double(attempt))))
+            let delaySeconds = min(30, Int(pow(2.0, Double(attempt))))
             if !opened { report(.error, lastErrors[subId] ?? String(localized: "Reconnecting…")) }
             do {
                 try await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
@@ -246,32 +277,24 @@ final class SubscriptionManager {
                 break
             }
         }
+        openedStreams.remove(token)
         report(.disconnected, nil)
     }
 
-    /// Where a stream resumes: the persisted last message id, or for topics saved
-    /// by older versions, the newest message in history for that topic.
+    /// Where a stream resumes: the persisted last message id, or for a topic without
+    /// one, the newest message in history for that topic.
     private func resumePoint(for sub: Subscription) -> String? {
         if let id = sub.lastMessageId, !id.isEmpty { return id }
-        return messages.first {
-            $0.topic == sub.topic && ServerCredential.sameServer($0.serverUrl, sub.serverUrl) && !$0.id.isEmpty
-        }?.id
+        return newestMessage(for: sub)?.id
     }
 
-    /// Remembers the newest message id for a subscription (saved debounced).
-    private func recordResumePoint(_ subId: String, _ messageId: String) {
-        guard !messageId.isEmpty, let idx = subscriptions.firstIndex(where: { $0.id == subId }),
-              subscriptions[idx].lastMessageId != messageId else { return }
-        subscriptions[idx].lastMessageId = messageId
-        subscriptionsSaveTask?.cancel()
-        subscriptionsSaveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled { return }
-            self?.saveSubscriptions()
+    private func newestMessage(for sub: Subscription) -> NtfyMessage? {
+        messages.first {
+            $0.topic == sub.topic && ServerCredential.sameServer($0.serverUrl, sub.serverUrl) && !$0.id.isEmpty
         }
     }
 
-    private func streamOnce(sub: Subscription, sinceId: String?, onOpen: () -> Void) async throws {
+    private func streamOnce(sub: Subscription, sinceId: String?, token: UUID) async throws {
         let base = sub.serverUrl.hasSuffix("/") ? String(sub.serverUrl.dropLast()) : sub.serverUrl
         let encodedTopic = sub.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sub.topic
         var urlString = "\(base)/\(encodedTopic)/json"
@@ -285,61 +308,112 @@ final class SubscriptionManager {
             request.setValue(auth, forHTTPHeaderField: "Authorization")
         }
 
-        let (bytes, response) = try await streamSession.bytes(for: request)
+        let id = sub.id, serverUrl = sub.serverUrl
+        try await Self.readStream(streamSession, request, onOpen: { [weak self] in
+            self?.streamOpened(id, token)
+        }, onMessage: { [weak self] msg in
+            var msg = msg
+            msg.serverUrl = serverUrl
+            self?.enqueue(msg, id, token)
+        })
+    }
+
+    /// Reads one connection until it closes. Runs off the main actor, so parsing a long
+    /// backlog doesn't block the UI.
+    private nonisolated static func readStream(
+        _ session: URLSession, _ request: URLRequest,
+        onOpen: @MainActor @Sendable () -> Void,
+        onMessage: @MainActor @Sendable (NtfyMessage) -> Void
+    ) async throws {
+        let (bytes, response) = try await session.bytes(for: request, delegate: RedirectGuard.shared)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NtfyError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
         }
 
+        let decoder = JSONDecoder()
         for try await line in bytes.lines {
             if Task.isCancelled { break }
             if line.isEmpty { continue }
-            guard let data = line.data(using: .utf8),
-                  var msg = try? JSONDecoder().decode(NtfyMessage.self, from: data) else { continue }
+            guard let msg = try? decoder.decode(NtfyMessage.self, from: Data(line.utf8)) else { continue }
 
             switch msg.event {
-            case "open":
-                onOpen()
-            case "message":
-                recordResumePoint(sub.id, msg.id)
-                msg.serverUrl = sub.serverUrl
-                handleMessage(msg)
-            default:
-                break  // keepalive, poll_request, etc.
+            case "open": await onOpen()
+            case "message": await onMessage(msg)
+            default: break  // keepalive, poll_request, etc.
             }
         }
     }
 
-    private func handleMessage(_ msg: NtfyMessage) {
-        if !msg.id.isEmpty {
-            guard seenMessageIds.insert(msg.id).inserted else { return } // duplicate
-        }
-        if !msg.id.isEmpty, ownMessageIds.remove(msg.id) != nil {
-            record(msg, notify: false)
-        } else if pendingPublishes[publishKey(msg.serverUrl, msg.topic), default: 0] > 0 {
-            heldMessages.append(msg)
-            let id = msg.id
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: Self.ownMessageHoldSeconds * 1_000_000_000)
-                self?.releaseHeld { $0.id == id }
-            }
-        } else {
-            record(msg, notify: true)
+    private func streamOpened(_ subId: String, _ token: UUID) {
+        guard streamTokens[subId] == token else { return }
+        openedStreams.insert(token)
+        setStatus(subId, .connected, nil)
+    }
+
+    /// Queues a received message. After a long sleep hundreds arrive at once; adding
+    /// them together updates the window and the saved history once instead of each time.
+    private func enqueue(_ msg: NtfyMessage, _ subId: String, _ token: UUID) {
+        inbox.append((msg, subId, token))
+        guard inboxTask == nil else { return }
+        inboxTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if Task.isCancelled { return }
+            self?.flushInbox()
         }
     }
 
-    private func record(_ msg: NtfyMessage, notify: Bool) {
-        messages.insert(msg, at: 0)
+    /// Adds the queued messages to history and raises their notifications.
+    private func flushInbox() {
+        inboxTask?.cancel()
+        inboxTask = nil
+        guard !inbox.isEmpty else { return }
+        let received = inbox
+        inbox = []
+
+        var subs = subscriptions
+        var fresh: [NtfyMessage] = []
+        var notify: [NtfyMessage] = []
+        for (msg, subId, token) in received {
+            // The topic was removed or edited after this message was read.
+            guard streamTokens[subId] == token,
+                  let idx = subs.firstIndex(where: { $0.id == subId }) else { continue }
+            if !msg.id.isEmpty {
+                if seenMessageIds.contains(msg.id) || subs[idx].alreadyReceived(time: msg.time) { continue }
+                seenMessageIds.insert(msg.id)
+                subs[idx].recordReceived(id: msg.id, time: msg.time)
+            }
+            fresh.append(msg)
+            if !msg.id.isEmpty, ownMessageIds.remove(msg.id) != nil { continue }
+            if pendingPublishes[publishKey(msg.serverUrl, msg.topic), default: 0] > 0 {
+                hold(msg)
+            } else {
+                notify.append(msg)
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        subscriptions = subs
+        messages.insert(contentsOf: fresh.reversed(), at: 0)
         trimHistory()
-        if notify { onMessage?(msg) }
-        debouncedSaveMessages()
+        debouncedSave()
+        if !notify.isEmpty { onMessages?(notify) }
     }
 
-    /// Records held messages matching `predicate` as regular (notifying) messages.
+    /// Holds back a message's notification while it may turn out to be our own.
+    private func hold(_ msg: NtfyMessage) {
+        heldMessages.append(msg)
+        let id = msg.id
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.ownMessageHoldSeconds * 1_000_000_000)
+            self?.releaseHeld { $0.id == id }
+        }
+    }
+
+    /// Notifies for the held messages matching `predicate`: they are someone else's.
     private func releaseHeld(where predicate: (NtfyMessage) -> Bool) {
         let release = heldMessages.filter(predicate)
         guard !release.isEmpty else { return }
         heldMessages.removeAll(where: predicate)
-        for m in release { record(m, notify: true) }
+        onMessages?(release)
     }
 
     private func publishKey(_ serverUrl: String, _ topic: String) -> String {
@@ -360,7 +434,7 @@ final class SubscriptionManager {
         pendingPublishes[key] = remaining == 0 ? nil : remaining
         if let id = messageId, !id.isEmpty {
             if let idx = heldMessages.firstIndex(where: { $0.id == id }) {
-                record(heldMessages.remove(at: idx), notify: false)
+                heldMessages.remove(at: idx)
             } else if !seenMessageIds.contains(id) {
                 if ownMessageIds.count >= Self.maxRememberedOwnIds { ownMessageIds.removeAll() }
                 ownMessageIds.insert(id)
@@ -372,10 +446,10 @@ final class SubscriptionManager {
     }
 
     private func trimHistory() {
-        while messages.count > maxHistory {
-            let removed = messages.removeLast()
-            seenMessageIds.remove(removed.id)
-        }
+        let excess = messages.count - maxHistory
+        guard excess > 0 else { return }
+        for removed in messages.suffix(excess) { seenMessageIds.remove(removed.id) }
+        messages.removeLast(excess)
     }
 
     /// Removes only the messages belonging to a specific server+topic.
@@ -385,37 +459,63 @@ final class SubscriptionManager {
             if match { seenMessageIds.remove(m.id) }
             return match
         }
-        debouncedSaveMessages()
+        debouncedSave()
     }
 
     func deleteMessage(_ message: NtfyMessage) {
         if let idx = messages.firstIndex(of: message) {
             seenMessageIds.remove(message.id)
             messages.remove(at: idx)
-            debouncedSaveMessages()
+            debouncedSave()
         }
     }
 
     func clearHistory() {
         messages.removeAll()
         seenMessageIds.removeAll()
-        debouncedSaveMessages()
+        debouncedSave()
     }
 
-    /// Schedules a history write 1.5s after the last message; latest call wins.
-    private func debouncedSaveMessages() {
+    /// Schedules a write of the history and the subscriptions (which carry the resume
+    /// points) 1.5s after the last change, but at most 10s after the first one, so a topic
+    /// with steady traffic is saved too. The arrays are read when
+    /// the write starts: holding a copy meanwhile would make every change copy them.
+    private func debouncedSave() {
         saveTask?.cancel()
-        let snapshot = messages
-        saveTask = Task { [persistence] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if Task.isCancelled { return }
-            await Task.detached { persistence.saveMessages(snapshot) }.value
+        let first = unsavedSince ?? Date()
+        unsavedSince = first
+        let delay = max(0, min(1.5, 10 + first.timeIntervalSinceNow))
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.unsavedSince = nil
+            let (messages, persistence) = (self.messages, self.persistence)
+            let saved = Dictionary(self.subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            // Messages first: a resume point saved without its message would lose it.
+            await Task.detached { persistence.saveMessages(messages) }.value
+            // On the main actor like every other write of the topics, and from the current
+            // list: a late background write of an old copy could undo an edit.
+            persistence.saveSubscriptions(self.subscriptions.map { sub in
+                guard let old = saved[sub.id], old.topic == sub.topic, old.serverUrl == sub.serverUrl else { return sub }
+                var sub = sub
+                sub.lastMessageId = old.lastMessageId
+                sub.lastMessageTime = old.lastMessageTime
+                return sub
+            })
         }
     }
 
-    /// Persists the current message history immediately (e.g. on shutdown).
-    func flushMessages() {
+    /// Persists the current history and resume points immediately (e.g. on shutdown).
+    func flush() {
+        saveTask?.cancel()
+        unsavedSince = nil
         persistence.saveMessages(messages)
+        persistence.saveSubscriptions(subscriptions)
+    }
+
+    /// The message with this id from this server, if it is still in history.
+    func message(id: String, serverUrl: String) -> NtfyMessage? {
+        messages.first { $0.id == id && ServerCredential.sameServer($0.serverUrl, serverUrl) }
     }
 
     private func setStatus(_ subId: String, _ status: ConnectionStatus, _ error: String?) {
@@ -489,7 +589,7 @@ final class SubscriptionManager {
         defer { if own { endOwnPublish(key, messageId: publishedId) } }
 
         do {
-            let (data, response) = try await publishSession.data(for: request)
+            let (data, response) = try await publishSession.data(for: request, delegate: RedirectGuard.shared)
             guard let http = response as? HTTPURLResponse else { return (false, String(localized: "No response.")) }
             if (200..<300).contains(http.statusCode) {
                 publishedId = (try? JSONDecoder().decode(NtfyMessage.self, from: data))?.id
@@ -503,17 +603,35 @@ final class SubscriptionManager {
     }
 
     /// Convenience publish that resolves auth from a matching subscription.
+    @discardableResult
     func publishQuick(serverUrl: String, topic: String, message: String,
                       title: String? = nil, priority: Int = 3, tags: String? = nil,
-                      own: Bool = true) async {
+                      own: Bool = true) async -> (success: Bool, error: String?) {
         let match = subscriptions.first {
             ServerCredential.sameServer($0.serverUrl, serverUrl) && $0.topic == topic
         }
-        _ = await publish(PublishOptions(
+        return await publish(PublishOptions(
             serverUrl: serverUrl, topic: topic, message: message,
             title: title, priority: priority, tags: tags,
             authMode: match?.authMode ?? .none,
             token: match?.token, username: match?.username, password: match?.password), own: own)
+    }
+
+    /// The Authorization header used for a topic: the topic's own sign-in if subscribed,
+    /// else a saved account for the server, else nil.
+    func authorization(serverUrl: String, topic: String) -> String? {
+        let sub = subscriptions.first {
+            $0.topic == topic && ServerCredential.sameServer($0.serverUrl, serverUrl)
+        }
+        return sub?.authorizationHeader() ?? resolveCredentialHeader(serverUrl)
+    }
+
+    /// The Authorization header for loading a message's icon or attachment, or nil.
+    /// Whoever publishes to a topic chooses these URLs, so credentials are only sent to
+    /// the server the message came from.
+    func authorization(for url: URL, of message: NtfyMessage) -> String? {
+        guard MessageLinks.isOnServer(url, message.serverUrl) else { return nil }
+        return authorization(serverUrl: message.serverUrl, topic: message.topic)
     }
 
     private func resolveCredentialHeader(_ serverUrl: String) -> String? {

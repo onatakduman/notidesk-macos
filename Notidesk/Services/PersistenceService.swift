@@ -47,8 +47,9 @@ final class PersistenceService: @unchecked Sendable {
     // MARK: - Settings
 
     func loadSettings() -> AppSettings {
-        guard let data = try? Data(contentsOf: url(for: Self.settingsFile)),
-              let settings = try? decoder.decode(AppSettings.self, from: data) else {
+        guard let data = try? Data(contentsOf: url(for: Self.settingsFile)) else { return AppSettings() }
+        guard let settings = try? decoder.decode(AppSettings.self, from: data) else {
+            keepUnreadable(Self.settingsFile)
             return AppSettings()
         }
         return settings
@@ -60,12 +61,28 @@ final class PersistenceService: @unchecked Sendable {
 
     // MARK: - Helpers
 
+    /// An item that decodes to nil instead of failing the whole list.
+    private struct Lenient<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) { value = try? T(from: decoder) }
+    }
+
+    /// Reads a saved list. An item that can't be read is left out; it used to empty the
+    /// whole list, which the next save then made permanent.
     private func readList<T: Decodable>(_ name: String) -> [T] {
-        guard let data = try? Data(contentsOf: url(for: name)),
-              let list = try? decoder.decode([T].self, from: data) else {
-            return []
-        }
+        guard let data = try? Data(contentsOf: url(for: name)) else { return [] }
+        let items = (try? decoder.decode([Lenient<T>].self, from: data)) ?? []
+        let list = items.compactMap(\.value)
+        if items.isEmpty ? data.count > 4 : list.count < items.count { keepUnreadable(name) }
         return list
+    }
+
+    /// Keeps a copy of a file that couldn't be (fully) read, before it is overwritten.
+    private func keepUnreadable(_ name: String) {
+        NSLog("Persistence: \(name) could not be read completely; keeping a copy")
+        let copy = url(for: name + ".unreadable")
+        try? FileManager.default.removeItem(at: copy)
+        try? FileManager.default.copyItem(at: url(for: name), to: copy)
     }
 
     private func write<T: Encodable>(_ name: String, _ value: T) {

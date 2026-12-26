@@ -8,6 +8,13 @@ struct MessageText: View {
     let markdown: Bool
 
     var body: some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            MessageLinks.open(url) ? .handled : .discarded
+        })
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if markdown {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
@@ -67,7 +74,7 @@ struct MessageText: View {
             }
             .frame(maxWidth: 420, maxHeight: 300, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .onTapGesture { NSWorkspace.shared.open(url) }
+            .onTapGesture { MessageLinks.open(url) }
         }
     }
 
@@ -81,14 +88,18 @@ struct MessageText: View {
 
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// Adds link attributes to bare URLs that aren't links yet.
+    /// Adds link attributes to bare URLs that aren't links yet, and removes links that
+    /// may not be opened (message content is untrusted).
     static func linkified(_ input: AttributedString) -> AttributedString {
         var result = input
+        for run in input.runs {
+            if let link = run.link, !MessageLinks.isSafe(link) { result[run.range].link = nil }
+        }
         let plain = String(input.characters)
         guard let detector, !plain.isEmpty else { return result }
         let ns = plain as NSString
         for match in detector.matches(in: plain, range: NSRange(location: 0, length: ns.length)) {
-            guard let url = match.url, let range = Range(match.range, in: plain),
+            guard let url = match.url, MessageLinks.isSafe(url), let range = Range(match.range, in: plain),
                   let lower = AttributedString.Index(range.lowerBound, within: result),
                   let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
             if result[lower..<upper].link == nil {
@@ -160,7 +171,7 @@ enum MarkdownBlock {
                 flushParagraph()
                 blocks.append(.rule)
             } else if let m = captures(#"^!\[(.*)\]\((\S+?)(?:\s+".*")?\)$"#, trimmed),
-                      let url = URL(string: m[1] ?? ""), url.scheme != nil {
+                      let url = MessageLinks.webURL(m[1]) {
                 flushParagraph()
                 blocks.append(.image(alt: m[0] ?? "", url: url))
             } else if let m = captures(#"^[-*+]\s+(?:\[([ xX])\]\s+)?(.*)$"#, trimmed) {

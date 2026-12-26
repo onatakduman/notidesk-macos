@@ -8,38 +8,58 @@ import AppKit
 /// - `broadcast`: Android-only intent; not shown on macOS.
 /// See https://docs.ntfy.sh/publish/#action-buttons
 enum ActionRunner {
-    static func run(_ action: NtfyAction) {
-        switch (action.action ?? "").lowercased() {
+    enum Outcome: Equatable {
+        case done
+        /// Nothing happened (unknown action, link that can't be opened).
+        case ignored
+        /// An HTTP action failed, with the reason to show the user.
+        case failed(String)
+    }
+
+    private static func kind(_ action: NtfyAction) -> String {
+        (action.action ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    @MainActor
+    static func run(_ action: NtfyAction) async -> Outcome {
+        switch kind(action) {
         case "view":
-            if let s = action.url, let url = URL(string: s), url.scheme != nil {
-                NSWorkspace.shared.open(url)
-            }
+            guard let url = MessageLinks.safeURL(action.url) else { return .ignored }
+            return MessageLinks.open(url) ? .done : .ignored
         case "http":
-            performHTTP(action)
+            return await performHTTP(action)
         case "copy":
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(action.value ?? action.body ?? "", forType: .string)
+            NSPasteboard.general.setString(copyValue(action), forType: .string)
+            return .done
         default:
-            break
+            return .ignored
         }
     }
 
+    private static func copyValue(_ action: NtfyAction) -> String { action.value ?? action.body ?? "" }
+
     /// True if this action has an effect on a Mac (so the UI shows a button).
     static func isActionable(_ action: NtfyAction) -> Bool {
-        switch (action.action ?? "").lowercased() {
-        case "view", "http":
-            guard let s = action.url, let url = URL(string: s) else { return false }
-            return url.scheme != nil
-        case "copy":
-            return !(action.value ?? action.body ?? "").isEmpty
-        default:
-            return false
+        switch kind(action) {
+        case "view": return MessageLinks.safeURL(action.url) != nil
+        case "http": return MessageLinks.webURL(action.url) != nil
+        case "copy": return !copyValue(action).isEmpty
+        default: return false
         }
+    }
+
+    /// True if the action brings another app to the front.
+    static func opensLink(_ action: NtfyAction) -> Bool { kind(action) == "view" }
+
+    static func label(for action: NtfyAction) -> String {
+        let label = (action.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? String(localized: "Open") : label
     }
 
     /// Short description of what a button does, for tooltips.
     static func help(for action: NtfyAction) -> String {
-        switch (action.action ?? "").lowercased() {
+        switch kind(action) {
         case "view": return String(localized: "Open \(action.url ?? "")")
         case "http": return "\((action.method ?? "POST").uppercased()) \(action.url ?? "")"
         case "copy": return String(localized: "Copy to clipboard")
@@ -47,8 +67,10 @@ enum ActionRunner {
         }
     }
 
-    static func performHTTP(_ action: NtfyAction) {
-        guard let s = action.url, let url = URL(string: s), url.scheme != nil else { return }
+    private static func performHTTP(_ action: NtfyAction) async -> Outcome {
+        guard let url = MessageLinks.webURL(action.url) else {
+            return .failed(String(localized: "The action has no valid http(s) URL."))
+        }
         var request = URLRequest(url: url, timeoutInterval: 30)
         let method = (action.method ?? "").trimmingCharacters(in: .whitespaces)
         request.httpMethod = (method.isEmpty ? "POST" : method).uppercased()
@@ -56,12 +78,16 @@ enum ActionRunner {
             request.setValue(value, forHTTPHeaderField: name)
         }
         if let body = action.body, !body.isEmpty { request.httpBody = Data(body.utf8) }
-        URLSession.shared.dataTask(with: request) { _, response, error in
-            if let error {
-                NSLog("Notidesk http action failed: \(error.localizedDescription)")
-            } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request, delegate: RedirectGuard.shared)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 NSLog("Notidesk http action returned HTTP \(http.statusCode)")
+                return .failed(String(localized: "\(url.host ?? "") answered HTTP \(http.statusCode)."))
             }
-        }.resume()
+            return .done
+        } catch {
+            NSLog("Notidesk http action failed: \(error.localizedDescription)")
+            return .failed(error.localizedDescription)
+        }
     }
 }

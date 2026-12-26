@@ -11,6 +11,7 @@ struct MessageRowView: View {
     let showTopic: Bool
 
     @State private var hovering = false
+    @State private var actionError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -41,11 +42,9 @@ struct MessageRowView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             if let icon = message.iconURL {
-                AsyncImage(url: icon) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color.secondary.opacity(0.15) }
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                MessageIcon(url: icon, authorization: app.manager.authorization(for: icon, of: message))
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
             }
             VStack(alignment: .leading, spacing: 1) {
                 if showTopic {
@@ -96,7 +95,7 @@ struct MessageRowView: View {
 
     private func clickLink(_ url: URL) -> some View {
         Button {
-            NSWorkspace.shared.open(url)
+            MessageLinks.open(url)
         } label: {
             Label(url.host ?? url.absoluteString, systemImage: "arrow.up.right.square")
                 .lineLimit(1)
@@ -111,11 +110,23 @@ struct MessageRowView: View {
         if !actions.isEmpty {
             HStack(spacing: 8) {
                 ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                    Button(action.label ?? String(localized: "Open")) { ActionRunner.run(action) }
+                    Button(ActionRunner.label(for: action)) { run(action) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help(ActionRunner.help(for: action))
                 }
+            }
+            if let actionError {
+                Text(actionError).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func run(_ action: NtfyAction) {
+        actionError = nil
+        Task {
+            if let reason = await app.run(action, of: message) {
+                actionError = String(localized: "\(ActionRunner.label(for: action)) failed: \(reason)")
             }
         }
     }
@@ -140,11 +151,11 @@ struct MessageRowView: View {
             Button("Copy Title") { copy(message.title ?? "") }
         }
         if let url = message.clickURL {
-            Button("Open Link") { NSWorkspace.shared.open(url) }
+            Button("Open Link") { MessageLinks.open(url) }
             Button("Copy Link") { copy(url.absoluteString) }
         }
         if let url = message.attachmentURL {
-            Button("Open Attachment") { NSWorkspace.shared.open(url) }
+            Button("Open Attachment") { MessageLinks.open(url) }
         }
         Divider()
         Button("Delete", role: .destructive) { app.manager.deleteMessage(message) }
@@ -162,6 +173,50 @@ struct MessageRowView: View {
         Calendar.current.isDateInToday(date)
             ? .dateTime.hour().minute()
             : .dateTime.month(.abbreviated).day().hour().minute()
+    }
+}
+
+/// The message's icon. One on the message's own protected server is loaded with its
+/// credentials, which `AsyncImage` can't send.
+private struct MessageIcon: View {
+    let url: URL
+    let authorization: String?
+    @State private var image: NSImage?
+
+    private static let cache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 32
+        return cache
+    }()
+
+    var body: some View {
+        if let authorization {
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    placeholder
+                }
+            }
+            .task(id: url) { image = await Self.load(url, authorization) }
+        } else {
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFill()
+            } placeholder: { placeholder }
+        }
+    }
+
+    private var placeholder: some View { Color.secondary.opacity(0.15) }
+
+    private static func load(_ url: URL, _ authorization: String) async -> NSImage? {
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: RedirectGuard.shared),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let image = NSImage(data: data) else { return nil }
+        cache.setObject(image, forKey: url as NSURL)
+        return image
     }
 }
 
@@ -216,7 +271,7 @@ private struct AttachmentView: View {
                         Image(nsImage: preview).resizable().interpolation(.high)
                             .frame(width: size.width, height: size.height)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .onTapGesture { NSWorkspace.shared.open(url) }
+                            .onTapGesture { MessageLinks.open(url) }
                             .help("Open image")
                     } else {
                         ProgressView().frame(width: 120, height: 80)
@@ -244,7 +299,7 @@ private struct AttachmentView: View {
             }
             Spacer(minLength: 8)
             if !message.attachmentExpired, let url = message.attachmentURL {
-                Button("Open") { NSWorkspace.shared.open(url) }
+                Button("Open") { MessageLinks.open(url) }
                     .controlSize(.small)
                 Button {
                     save(url)
@@ -278,22 +333,15 @@ private struct AttachmentView: View {
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
-    /// The Authorization header for attachments hosted on the message's own server
-    /// (protected servers need it); never sent to other hosts.
-    private func authorization(for url: URL) -> String? {
-        guard url.absoluteString.lowercased().hasPrefix(message.serverUrl.lowercased()) else { return nil }
-        return app.authHeader(for: message.serverUrl)
-    }
-
     private func request(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: 30)
-        if let auth = authorization(for: url) { request.setValue(auth, forHTTPHeaderField: "Authorization") }
+        if let auth = app.manager.authorization(for: url, of: message) { request.setValue(auth, forHTTPHeaderField: "Authorization") }
         return request
     }
 
     private func loadPreview(_ url: URL) async {
         do {
-            let (data, response) = try await URLSession.shared.data(for: request(url))
+            let (data, response) = try await URLSession.shared.data(for: request(url), delegate: RedirectGuard.shared)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 throw URLError(.badServerResponse)
             }
@@ -313,7 +361,7 @@ private struct AttachmentView: View {
         saveError = nil
         Task {
             do {
-                let (temp, response) = try await URLSession.shared.download(for: request(url))
+                let (temp, response) = try await URLSession.shared.download(for: request(url), delegate: RedirectGuard.shared)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw URLError(.badServerResponse)
                 }

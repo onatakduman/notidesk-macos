@@ -28,6 +28,8 @@ struct Subscription: Codable, Identifiable, Hashable {
     /// it (`since=`), so messages sent while the app was closed are fetched, and
     /// deleting a message locally doesn't make it come back.
     var lastMessageId: String?
+    /// Unix time of the newest message received on this topic (see `alreadyReceived`).
+    var lastMessageTime: Int64 = 0
     /// SF Symbol shown in the topic's avatar; nil shows the first letter.
     var symbol: String?
     /// Avatar colour as "#RRGGBB"; nil picks one from the topic name.
@@ -66,8 +68,21 @@ struct Subscription: Codable, Identifiable, Hashable {
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         label = try c.decodeIfPresent(String.self, forKey: .label)
         lastMessageId = try c.decodeIfPresent(String.self, forKey: .lastMessageId)
+        lastMessageTime = try c.decodeIfPresent(Int64.self, forKey: .lastMessageTime) ?? 0
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+    }
+
+    /// True for a message older than the newest one received. When the resume id is no
+    /// longer in the server's cache, ntfy answers with every message it still has; the
+    /// older ones were received before, so if they aren't in history any more the user
+    /// deleted them (or they were trimmed) and they must not come back.
+    func alreadyReceived(time: Int64) -> Bool { time > 0 && time < lastMessageTime }
+
+    /// Moves the resume point to a newly received message.
+    mutating func recordReceived(id: String, time: Int64) {
+        lastMessageId = id
+        lastMessageTime = max(lastMessageTime, time)
     }
 
     /// "topic@server" style display label, e.g. "alerts@ntfy.sh".

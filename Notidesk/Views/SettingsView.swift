@@ -53,7 +53,7 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Open at login", isOn: settingBinding(app, \.launchAtLogin))
+                LoginItemToggle(item: app.loginItem)
                 Toggle("Keep running in the menu bar when the window closes",
                        isOn: settingBinding(app, \.minimizeToTrayOnClose))
                 Picker("Appearance", selection: settingBinding(app, \.theme)) {
@@ -85,6 +85,27 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// "Open at login", showing what macOS reports rather than a saved wish.
+private struct LoginItemToggle: View {
+    let item: LoginItemService
+
+    var body: some View {
+        Toggle("Open at login", isOn: Binding(get: { item.isEnabled }, set: { item.setEnabled($0) }))
+            .onAppear { item.refresh() }
+        if item.requiresApproval {
+            HStack(alignment: .top) {
+                Text("Turned off in macOS. Allow Notidesk under System Settings › General › Login Items.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Open System Settings") { item.openSystemSettings() }
+            }
+        }
+        if let error = item.errorMessage {
+            Text("Couldn't change this setting: \(error)").font(.caption).foregroundStyle(.red)
+        }
     }
 }
 
@@ -136,7 +157,7 @@ private struct NotificationSettings: View {
                 }
                 .disabled(!app.settings.notificationsEnabled)
             } footer: {
-                Text("Low and minimum priority messages arrive quietly, without a sound. Urgent messages can break through Focus if you allow time-sensitive notifications.")
+                Text("Low and minimum priority messages arrive quietly, without a sound. While a Focus is on, macOS holds back all messages, urgent ones included, unless you allow Notidesk in System Settings › Focus.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

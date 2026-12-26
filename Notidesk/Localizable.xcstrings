@@ -11,6 +11,36 @@
         }
       }
     },
+    "%@ answered HTTP %lld.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ HTTP %2$lld yanıtını verdi."
+          }
+        }
+      }
+    },
+    "%@ failed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ başarısız oldu"
+          }
+        }
+      }
+    },
+    "%@ failed: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ başarısız oldu: %2$@"
+          }
+        }
+      }
+    },
     "%@ — %@": {
       "localizations": {
         "tr": {
@@ -620,6 +650,16 @@
         }
       }
     },
+    "Couldn't change this setting: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu ayar değiştirilemedi: %@"
+          }
+        }
+      }
+    },
     "Couldn't publish: %@": {
       "localizations": {
         "tr": {
@@ -1130,12 +1170,12 @@
         }
       }
     },
-    "Low and minimum priority messages arrive quietly, without a sound. Urgent messages can break through Focus if you allow time-sensitive notifications.": {
+    "Low and minimum priority messages arrive quietly, without a sound. While a Focus is on, macOS holds back all messages, urgent ones included, unless you allow Notidesk in System Settings › Focus.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Düşük ve en düşük öncelikli mesajlar sessizce, ses çıkarmadan gelir. Zamana duyarlı bildirimlere izin verirseniz acil mesajlar Odak modunu aşabilir."
+            "value": "Düşük ve en düşük öncelikli mesajlar sessizce, ses çıkarmadan gelir. Bir Odak modu açıkken macOS, acil olanlar dahil tüm mesajları bekletir; gelmeleri için Sistem Ayarları › Odak bölümünde Notidesk'e izin verin."
           }
         }
       }
@@ -2056,6 +2096,26 @@
         }
       }
     },
+    "Sending a test…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneme gönderiliyor…"
+          }
+        }
+      }
+    },
+    "Sending the test failed: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneme gönderilemedi: %@"
+          }
+        }
+      }
+    },
     "Server": {
       "localizations": {
         "tr": {
@@ -2266,6 +2326,16 @@
         }
       }
     },
+    "Test sent. Click Done to subscribe to the topic and see it here.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deneme gönderildi. Konuya abone olup burada görmek için Bitti'ye tıklayın."
+          }
+        }
+      }
+    },
     "Test sent. It should arrive in a moment.": {
       "localizations": {
         "tr": {
@@ -2292,6 +2362,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "App Store satın almayı doğrulayamadı."
+          }
+        }
+      }
+    },
+    "The action has no valid http(s) URL.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eylemin geçerli bir http(s) URL'si yok."
           }
         }
       }
@@ -2506,6 +2586,16 @@
         }
       }
     },
+    "Turned off in macOS. Allow Notidesk under System Settings › General › Login Items.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS'te kapalı. Sistem Ayarları › Genel › Oturum Açma Öğeleri bölümünde Notidesk'e izin verin."
+          }
+        }
+      }
+    },
     "Unmute": {
       "localizations": {
         "tr": {
@@ -2556,12 +2646,12 @@
         }
       }
     },
-    "Up to three, separated by ; — see ntfy's “action buttons” docs.": {
+    "Up to three, separated by ; — see [ntfy's docs on action buttons](https://docs.ntfy.sh/publish/#action-buttons).": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "En fazla üç tane, ; ile ayrılmış — ntfy'ın “action buttons” belgelerine bakın."
+            "value": "En fazla üç tane, ; ile ayrılmış — [ntfy'ın eylem düğmeleri belgelerine](https://docs.ntfy.sh/publish/#action-buttons) bakın."
           }
         }
       }

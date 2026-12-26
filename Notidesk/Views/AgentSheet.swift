@@ -19,6 +19,8 @@ struct AgentSheet: View {
     @State private var agent: Agent = .claudeCode
     @State private var status: String?
     @State private var statusIsError = false
+    /// When the first test was sent (unix time, a few seconds early).
+    @State private var testSentAt: Int64?
     @State private var copied = false
 
     init(topic: Subscription?) {
@@ -142,13 +144,13 @@ struct AgentSheet: View {
     }
 
     private var topicURL: String {
-        var base = fixedTopic?.serverUrl ?? serverUrl
+        var base = targetServer
         while base.hasSuffix("/") { base.removeLast() }
         return "\(base)/\(trimmedTopic)"
     }
 
     private var authHeader: String? {
-        app.authHeader(for: fixedTopic?.serverUrl ?? serverUrl)
+        app.manager.authorization(serverUrl: targetServer, topic: trimmedTopic)
     }
 
     private func curl(title: String?, priority: String? = nil, tags: String?, message: String) -> String {
@@ -204,10 +206,18 @@ struct AgentSheet: View {
 
     private func hostLabel(_ url: String) -> String { URL(string: url)?.host ?? url }
 
+    private var targetServer: String { fixedTopic?.serverUrl ?? serverUrl }
+
     private var trimmedTopic: String { topic.trimmingCharacters(in: .whitespaces) }
 
     private var topicIsValid: Bool {
         trimmedTopic.range(of: #"^[-_A-Za-z0-9]{1,64}$"#, options: .regularExpression) != nil
+    }
+
+    private var existingSubscription: Subscription? {
+        app.manager.subscriptions.first {
+            $0.topic == trimmedTopic && ServerCredential.sameServer($0.serverUrl, targetServer)
+        }
     }
 
     /// The topic's subscription, created (and selected) if needed.
@@ -219,26 +229,36 @@ struct AgentSheet: View {
             statusIsError = true
             return nil
         }
-        if let existing = app.manager.subscriptions.first(where: {
-            $0.topic == trimmedTopic && ServerCredential.sameServer($0.serverUrl, serverUrl)
-        }) { return existing }
+        if let existing = existingSubscription { return existing }
         var sub = Subscription(serverUrl: serverUrl, topic: trimmedTopic,
                                label: String(localized: "Agents"))
         sub.symbol = "terminal.fill"
+        // `since=` also takes a unix time: fetch the test sent before subscribing.
+        sub.lastMessageId = testSentAt.map(String.init)
         app.manager.addSubscription(sub)
         app.select(.topic(sub.id))
         return sub
     }
 
+    /// Publishes a test message to the topic (subscribing happens on Done).
     private func sendTest() {
-        guard let sub = ensureSubscribed() else { return }
-        status = String(localized: "Test sent. It should arrive in a moment.")
+        let server = targetServer, topic = trimmedTopic
+        if testSentAt == nil { testSentAt = Int64(Date().timeIntervalSince1970) - 5 }
+        status = String(localized: "Sending a test…")
         statusIsError = false
         Task {
-            await app.manager.publishQuick(
-                serverUrl: sub.serverUrl, topic: sub.topic,
+            let result = await app.manager.publishQuick(
+                serverUrl: server, topic: topic,
                 message: String(localized: "This is how your agent's notifications will look."),
                 title: String(localized: "Agent test"), priority: 3, tags: "robot", own: false)
+            statusIsError = !result.success
+            if !result.success {
+                status = String(localized: "Sending the test failed: \(result.error ?? String(localized: "unknown error"))")
+            } else if existingSubscription != nil {
+                status = String(localized: "Test sent. It should arrive in a moment.")
+            } else {
+                status = String(localized: "Test sent. Click Done to subscribe to the topic and see it here.")
+            }
         }
     }
 }

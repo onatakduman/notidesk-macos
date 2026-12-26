@@ -149,6 +149,18 @@ final class MainWindowTracker {
 /// "Keep running in the menu bar" is on.
 @MainActor
 enum AppActivation {
+    /// True from a start at login until a window is shown for the first time.
+    static private(set) var startedHidden = false
+
+    /// Started by macOS at login: stay in the menu bar. SwiftUI has already put the main
+    /// window on screen, but nothing is drawn yet; it is only ordered out, so its view
+    /// still sets up `ShowMainWindow` for the menu bar and notification clicks.
+    static func startHidden() {
+        startedHidden = true
+        NSApp.setActivationPolicy(.accessory)
+        for window in NSApp.windows where isMainWindow(window) { window.orderOut(nil) }
+    }
+
     static func isMainWindow(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue.hasPrefix("main") == true
     }
@@ -159,6 +171,7 @@ enum AppActivation {
     }
 
     static func showInDock() {
+        startedHidden = false
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
         }
@@ -175,8 +188,12 @@ enum AppActivation {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
+        if LoginItemService.isLoginLaunch {
+            AppActivation.startHidden()
+        } else {
+            NSApp.setActivationPolicy(.regular)
+            DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
+        }
 
         let center = NotificationCenter.default
         center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
@@ -198,7 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// With "Keep running in the menu bar" on, closing the last window keeps the
     /// app (and its streaming connections) alive in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        MainActor.assumeIsolated { !TrayConfig.shared.minimizeToTrayOnClose }
+        // Hiding the window at login counts as closing it; that must not quit the app.
+        MainActor.assumeIsolated { !TrayConfig.shared.minimizeToTrayOnClose && !AppActivation.startedHidden }
     }
 
     /// Re-open the main window when the Dock icon is clicked with no window open.

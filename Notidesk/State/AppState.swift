@@ -36,6 +36,7 @@ final class AppState {
     let manager: SubscriptionManager
     let notifications: NotificationService
     let supporter = SupporterStore()
+    let loginItem = LoginItemService()
 
     var settings: AppSettings
     var selection: NavSelection = .all
@@ -55,19 +56,24 @@ final class AppState {
         self.notifications = NotificationService()
 
         manager.credentialsProvider = { [weak self] in self?.settings.credentials ?? [] }
-        manager.onMessage = { [weak self] msg in self?.handleIncoming(msg) }
+        manager.onMessages = { [weak self] messages in self?.handleIncoming(messages) }
         notifications.onOpenTopic = { [weak self] server, topic in self?.openTopic(server: server, topic: topic) }
-        notifications.authHeaderProvider = { [weak self] server in self?.authHeader(for: server) }
+        notifications.onAction = { [weak self] id, server, topic, index in
+            self?.runNotificationAction(messageId: id, server: server, topic: topic, index: index)
+        }
+        notifications.imageAuthorization = { [weak self] url, message in
+            self?.manager.authorization(for: url, of: message)
+        }
 
         notifications.customSounds = settings.customSounds
         notifications.register()
         manager.initialize(maxHistory: settings.maxHistory)
-        LoginItemService.setEnabled(settings.launchAtLogin)
 
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.loginItem.refresh()
                 await self.notifications.refreshPermission()
                 self.markSelectionRead()
             }
@@ -76,38 +82,61 @@ final class AppState {
 
     // MARK: - Incoming messages
 
-    private func handleIncoming(_ message: NtfyMessage) {
-        let sub = subscription(server: message.serverUrl, topic: message.topic)
+    private func handleIncoming(_ messages: [NtfyMessage]) {
+        let windowInFront = NSApp.isActive && MainWindowTracker.shared.isVisible
+        var unread = unreadCounts
+        for message in messages {
+            let sub = subscription(server: message.serverUrl, topic: message.topic)
 
-        // Unread badge unless the topic is on screen right now.
-        if let sub {
-            let onScreen = NSApp.isActive && selection == .topic(sub.id) && MainWindowTracker.shared.isVisible
-            if !onScreen { unreadCounts[sub.id, default: 0] += 1 }
+            // Unread badge unless the topic is on screen right now.
+            if let sub, !(windowInFront && selection == .topic(sub.id)) {
+                unread[sub.id, default: 0] += 1
+            }
+
+            guard settings.notificationsEnabled,
+                  message.priority >= settings.minNotificationPriority,
+                  sub?.isMuted != true else { continue }
+
+            notifications.show(message, topicLabel: sub?.displayLabel ?? message.topic,
+                               soundKey: settings.soundKey(forPriority: message.priority))
         }
+        if unread != unreadCounts { unreadCounts = unread }
+    }
 
-        guard settings.notificationsEnabled,
-              message.priority >= settings.minNotificationPriority,
-              sub?.isMuted != true else { return }
+    // MARK: - Message actions
 
-        notifications.show(message, topicLabel: sub?.displayLabel ?? message.topic,
-                           soundKey: settings.soundKey(forPriority: message.priority))
+    /// Runs a message's action button. Returns why it failed, or nil. With `clear` set,
+    /// a successful action also removes the message's notification.
+    func run(_ action: NtfyAction, of message: NtfyMessage) async -> String? {
+        switch await ActionRunner.run(action) {
+        case .done:
+            if action.clear == true { notifications.removeDelivered(messageId: message.id) }
+            return nil
+        case .failed(let reason):
+            return reason
+        case .ignored:
+            return nil
+        }
+    }
+
+    private func runNotificationAction(messageId: String, server: String, topic: String, index: Int) {
+        guard let message = manager.message(id: messageId, serverUrl: server),
+              let actions = message.actions, actions.indices.contains(index) else {
+            openTopic(server: server, topic: topic)  // no longer in history
+            return
+        }
+        let action = actions[index]
+        Task {
+            guard let reason = await run(action, of: message) else { return }
+            notifications.showInfo(
+                title: String(localized: "\(ActionRunner.label(for: action)) failed"), body: reason)
+        }
     }
 
     private func subscription(server: String, topic: String) -> Subscription? {
         manager.subscriptions.first {
             $0.topic == topic && ServerCredential.sameServer($0.serverUrl, server)
         }
-    }
-
-    /// The Authorization header used for a server: a subscription's own auth
-    /// first, then a saved account.
-    func authHeader(for server: String) -> String? {
-        if let header = manager.subscriptions
-            .first(where: { ServerCredential.sameServer($0.serverUrl, server) && $0.authMode != .none })?
-            .authorizationHeader() { return header }
-        return settings.credentials
-            .first { ServerCredential.sameServer($0.serverUrl, server) }?
-            .authorizationHeader()
     }
 
     // MARK: - Selection
@@ -161,22 +190,14 @@ final class AppState {
     }
 
     /// Keeps messages whose title, body, tags or topic contain every word of
-    /// the search text (case- and diacritic-insensitive).
+    /// the search text (see `MessageSearch`).
     private func filterBySearch(_ messages: [NtfyMessage]) -> [NtfyMessage] {
-        let words = searchText
-            .split(whereSeparator: { $0.isWhitespace })
-            .map(String.init)
-        guard !words.isEmpty else { return messages }
+        let terms = MessageSearch.terms(searchText)
+        guard !terms.isEmpty else { return messages }
         var labels: [String: String] = [:]
         for sub in manager.subscriptions { labels[sub.topic] = sub.displayLabel }
-        return messages.filter { message in
-            let haystack = [message.title ?? "", message.message ?? "",
-                            (message.tags ?? []).joined(separator: " "),
-                            message.topic, labels[message.topic] ?? ""]
-                .joined(separator: "\n")
-            return words.allSatisfy {
-                haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+        return messages.filter {
+            MessageSearch.matches($0, terms: terms, topicLabel: labels[$0.topic])
         }
     }
 
@@ -239,9 +260,6 @@ final class AppState {
         if settings.maxHistory != previous.maxHistory {
             manager.updateMaxHistory(settings.maxHistory)
         }
-        if settings.launchAtLogin != previous.launchAtLogin {
-            LoginItemService.setEnabled(settings.launchAtLogin)
-        }
         TrayConfig.shared.minimizeToTrayOnClose = settings.minimizeToTrayOnClose
         notifications.customSounds = settings.customSounds
         persistSettings()
@@ -278,7 +296,7 @@ final class AppState {
 
     func shutdown() {
         manager.stopAll()
-        manager.flushMessages()
+        manager.flush()
         persistence.saveSettings(settings)
     }
 }

@@ -115,7 +115,7 @@ struct SendSheet: View {
                     } header: {
                         Text("Action buttons")
                     } footer: {
-                        Text("Up to three, separated by ; — see ntfy's “action buttons” docs.")
+                        Text("Up to three, separated by ; — see [ntfy's docs on action buttons](https://docs.ntfy.sh/publish/#action-buttons).")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

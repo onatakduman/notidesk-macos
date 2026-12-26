@@ -30,6 +30,8 @@ payments outside In-App Purchase in the App Store build.
 | `Notidesk/Services/SubscriptionManager.swift` | ntfy streaming, `since=<lastMessageId>` catch-up, reconnect on wake/network change, own-message filter, publishing |
 | `Notidesk/Services/NotificationService.swift` | `UserNotifications`: permission state, sounds, image attachments, action buttons, click routing |
 | `Notidesk/Services/ActionRunner.swift` | ntfy action buttons (`view`, `http`, `copy`) |
+| `Notidesk/Services/MessageLinks.swift` | Rules for URLs in message content: only http/https/mailto are opened, and credentials only go to the message's own server |
+| `Notidesk/Services/MessageSearch.swift` | Search matching (case, accents and Turkish ı/i folded) |
 | `Notidesk/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About |
 | `Notidesk/Views/MessageText.swift` | Markdown rendering for message bodies |
 | `Notidesk/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |

@@ -51,12 +51,17 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// Called when a notification body is clicked: (serverUrl, topic).
     @ObservationIgnored var onOpenTopic: ((String, String) -> Void)?
-    /// Supplies an Authorization header for a server, used to download
-    /// attachments from protected servers.
-    @ObservationIgnored var authHeaderProvider: ((String) -> String?)?
+    /// Called when an action button is clicked: (messageId, serverUrl, topic, action index).
+    @ObservationIgnored var onAction: ((String, String, String, Int) -> Void)?
+    /// Supplies the Authorization header for an image of a message, or nil when the
+    /// image isn't on the message's own server.
+    @ObservationIgnored var imageAuthorization: ((URL, NtfyMessage) -> String?)?
 
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
-    @ObservationIgnored private var categoryIds: Set<String> = []
+    /// Every registered category. `setNotificationCategories` replaces the whole set, so
+    /// it is kept here: re-reading it for each message lost buttons when several arrived
+    /// at once.
+    @ObservationIgnored private var categories: Set<UNNotificationCategory> = []
     @ObservationIgnored private var registered = false
 
     /// Sets the delegate and asks for permission if the user hasn't decided yet.
@@ -64,6 +69,15 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         guard !registered else { return }
         registered = true
         center.delegate = self
+        Task {
+            // Keep earlier categories: notifications still in Notification Center use them.
+            let existing = await center.notificationCategories()
+            let known = Set(categories.map(\.identifier))
+            let added = existing.filter { !known.contains($0.identifier) }
+            guard !added.isEmpty else { return }
+            categories.formUnion(added)
+            center.setNotificationCategories(categories)
+        }
         Task { await requestIfNeeded() }
     }
 
@@ -140,12 +154,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.relevanceScore = Double(message.priority) / 5.0
         content.threadIdentifier = Self.threadId(message.serverUrl, message.topic)
 
-        var userInfo: [String: Any] = ["serverUrl": message.serverUrl, "topic": message.topic]
+        // Actions are looked up in history when clicked, not stored here: their headers
+        // may hold secrets, which must not end up in the system's notification database.
+        var userInfo = ["messageId": message.id, "serverUrl": message.serverUrl, "topic": message.topic]
         if let click = message.clickURL { userInfo["click"] = click.absoluteString }
-        if let category = registerActions(for: message, userInfo: &userInfo) {
-            content.categoryIdentifier = category
-        }
         content.userInfo = userInfo
+        if let category = registerActions(for: message) { content.categoryIdentifier = category }
 
         let identifier = message.id.isEmpty ? UUID().uuidString : message.id
         let imageURL: URL? = (message.hasImageAttachment && !message.attachmentExpired)
@@ -155,7 +169,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             deliver(identifier, content)
             return
         }
-        let auth = authHeaderProvider?(message.serverUrl)
+        let auth = imageAuthorization?(imageURL, message)
         let mime = message.attachment?.type
         Task {
             if let attachment = await Self.downloadAttachment(imageURL, auth: auth, mimeType: mime) {
@@ -174,6 +188,20 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
                 NSLog("Notidesk notifications: delivered \(identifier)")
             }
         }
+    }
+
+    /// A plain, silent informational notification (e.g. an action that failed).
+    func showInfo(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        deliver(UUID().uuidString, content)
+    }
+
+    /// Removes a message's notification (ntfy "clear").
+    func removeDelivered(messageId: String) {
+        guard !messageId.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: [messageId])
     }
 
     /// Removes delivered notifications for a topic (after reading it in the app).
@@ -220,31 +248,27 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         return UNNotificationSound(named: UNNotificationSoundName(name))
     }
 
-    /// Registers a category with the message's action buttons (max three).
-    private func registerActions(for message: NtfyMessage, userInfo: inout [String: Any]) -> String? {
-        guard let actions = message.actions, !actions.isEmpty else { return nil }
-        var buttons: [UNNotificationAction] = []
-        var meta: [String: Data] = [:]
-        for action in actions where buttons.count < 3 {
-            guard ActionRunner.isActionable(action), let data = try? JSONEncoder().encode(action) else { continue }
-            let id = "action\(buttons.count)"
-            meta[id] = data
-            let opensSomething = (action.action ?? "").lowercased() == "view"
-            buttons.append(UNNotificationAction(identifier: id, title: action.label ?? String(localized: "Open"),
-                                                options: opensSomething ? [.foreground] : []))
+    private static let actionPrefix = "action"
+
+    /// Registers a category with the message's action buttons (max three). A button's
+    /// identifier carries the action's index in the message.
+    private func registerActions(for message: NtfyMessage) -> String? {
+        guard !message.id.isEmpty else { return nil }
+        let actions = (message.actions ?? []).enumerated()
+            .filter { ActionRunner.isActionable($0.element) }.prefix(3)
+        guard !actions.isEmpty else { return nil }
+        let buttons = actions.map { index, action in
+            UNNotificationAction(identifier: "\(Self.actionPrefix)\(index)", title: ActionRunner.label(for: action),
+                                 options: ActionRunner.opensLink(action) ? [.foreground] : [])
         }
-        guard !buttons.isEmpty else { return nil }
-        let categoryId = "ntfy." + buttons.map(\.title).joined(separator: "|")
-        if !categoryIds.contains(categoryId) {
-            categoryIds.insert(categoryId)
-            center.getNotificationCategories { [center] existing in
-                var all = existing
-                all.insert(UNNotificationCategory(identifier: categoryId, actions: buttons,
-                                                  intentIdentifiers: [], options: []))
-                center.setNotificationCategories(all)
-            }
+        let categoryId = "ntfy." + buttons
+            .map { "\($0.identifier)\($0.options.contains(.foreground) ? "f" : ""):\($0.title)" }
+            .joined(separator: "|")
+        if !categories.contains(where: { $0.identifier == categoryId }) {
+            categories.insert(UNNotificationCategory(identifier: categoryId, actions: buttons,
+                                                     intentIdentifiers: [], options: []))
+            center.setNotificationCategories(categories)
         }
-        userInfo["actions"] = meta
         return categoryId
     }
 
@@ -253,11 +277,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         var request = URLRequest(url: url, timeoutInterval: 15)
         if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
         do {
-            let (tempURL, response) = try await URLSession.shared.download(for: request)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                // External icon hosts may reject an unexpected Authorization header.
-                return auth != nil ? await downloadAttachment(url, auth: nil, mimeType: mimeType) : nil
-            }
+            let (tempURL, response) = try await URLSession.shared.download(for: request, delegate: RedirectGuard.shared)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
             var ext = url.pathExtension.lowercased()
             if ext.isEmpty || ext.count > 5 {
                 let type = (mimeType ?? response.mimeType ?? "image/png").lowercased()
@@ -301,22 +322,22 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let actionId = response.actionIdentifier
         let serverUrl = userInfo["serverUrl"] as? String ?? ""
         let topic = userInfo["topic"] as? String ?? ""
-        let click = userInfo["click"] as? String
-        let actionData = (userInfo["actions"] as? [String: Data])?[actionId]
-        let requestId = response.notification.request.identifier
+        let click = MessageLinks.safeURL(userInfo["click"] as? String)
+        let messageId = userInfo["messageId"] as? String
 
         Task { @MainActor in
             if actionId == UNNotificationDefaultActionIdentifier {
-                if let click, let url = URL(string: click), url.scheme != nil {
-                    NSWorkspace.shared.open(url)
+                if let click {
+                    MessageLinks.open(click)
                 } else {
                     self.onOpenTopic?(serverUrl, topic)
                 }
-            } else if let actionData,
-                      let action = try? JSONDecoder().decode(NtfyAction.self, from: actionData) {
-                ActionRunner.run(action)
-                if action.clear == true {
-                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [requestId])
+            } else if actionId.hasPrefix(Self.actionPrefix) {
+                if let messageId, let index = Int(actionId.dropFirst(Self.actionPrefix.count)) {
+                    self.onAction?(messageId, serverUrl, topic, index)
+                } else {
+                    // Shown by an older version, which stored the action differently.
+                    self.onOpenTopic?(serverUrl, topic)
                 }
             }
             completionHandler()

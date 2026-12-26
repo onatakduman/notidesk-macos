@@ -127,8 +127,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     var hasClick: Bool { !(click ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
 
     var clickURL: URL? {
-        guard let click, let url = URL(string: click), url.scheme != nil else { return nil }
-        return url
+        MessageLinks.safeURL(click)
     }
 
     /// True when the body should be rendered as Markdown.
@@ -142,8 +141,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     }
 
     var attachmentURL: URL? {
-        guard let s = attachment?.url, let url = URL(string: s), url.scheme != nil else { return nil }
-        return url
+        MessageLinks.webURL(attachment?.url)
     }
 
     /// True when the attachment is an image we can preview inline.
@@ -162,8 +160,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     }
 
     var iconURL: URL? {
-        guard let icon, let url = URL(string: icon), url.scheme != nil else { return nil }
-        return url
+        MessageLinks.webURL(icon)
     }
 
     var hasIcon: Bool { iconURL != nil }
