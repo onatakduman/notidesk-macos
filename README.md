@@ -27,6 +27,7 @@ ntfy project.
 - **Menu bar**: closing the window keeps the app streaming in the background; reopen
   from the menu bar item.
 - **Accounts**: save credentials per server and pick them when subscribing/publishing.
+- A local log of errors and crashes for problem reports (Settings › About); it is never sent
 - Light / Dark / System appearance, **launch at login** (`SMAppService`), and a
   per-topic mute.
 

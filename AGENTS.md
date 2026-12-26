@@ -30,9 +30,11 @@ payments outside In-App Purchase in the App Store build.
 | `Notidesk/Services/SubscriptionManager.swift` | ntfy streaming, `since=<lastMessageId>` catch-up, reconnect on wake/network change, own-message filter, publishing |
 | `Notidesk/Services/NotificationService.swift` | `UserNotifications`: permission state, sounds, image attachments, action buttons, click routing |
 | `Notidesk/Services/ActionRunner.swift` | ntfy action buttons (`view`, `http`, `copy`) |
+| `Notidesk/Services/Log.swift` | Local log (`Diagnostics/notidesk.log` next to the JSON files), unclean-exit marker, and what `CrashRecord.swift` (from inside the crash) and macOS (MetricKit) recorded about earlier crashes. Use `Log.error`/`Log.info`, not `NSLog`. Never log topics, message text, link paths or credentials |
+| `Notidesk/Services/CrashRecord.swift` | Signal handler that notes the crashed thread's stack. Runs in a broken process: no allocation, no locks. After changing it, crash a small test program with a Swift trap, a null pointer and `abort()`; each must end the process at once |
 | `Notidesk/Services/MessageLinks.swift` | Rules for URLs in message content: only http/https/mailto are opened, and credentials only go to the message's own server |
 | `Notidesk/Services/MessageSearch.swift` | Search matching (case, accents and Turkish ı/i folded) |
-| `Notidesk/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About |
+| `Notidesk/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About (Supporter, Diagnostics) |
 | `Notidesk/Views/MessageText.swift` | Markdown rendering for message bodies |
 | `Notidesk/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |
 | `Notidesk/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
@@ -41,6 +43,17 @@ payments outside In-App Purchase in the App Store build.
 | `Notidesk/Services/RevenueCatReporter.swift` | Reports a Supporter purchase to RevenueCat (SwiftPM `purchases-ios-spm`). StoreKit still sells and decides who is a supporter; the SDK starts only when there is a purchase to report, so it never runs for other users. The `appl_` key in it is public; the App Store In-App Purchase `.p8` key belongs only in the RevenueCat dashboard. The first release with a key set needs `PRIVACY.md` (Windows repo) and the App Privacy answers in App Store Connect (Purchase History) updated |
 | `Notidesk.storekit` | Local StoreKit test configuration, used by the shared scheme when you run from Xcode |
 | `.github/workflows/release.yml` | Tag `v*` → App Store upload + notarized DMG on a GitHub Release; manual run with `testflight=true` → TestFlight only |
+
+## Following crashes
+
+- **Xcode › Organizer › Crashes** (and App Store Connect › TestFlight › Feedback) lists
+  crashes of App Store and TestFlight installs, already with function names.
+- **The app's own log**, for every build: ask the reporter for Settings › About › Copy
+  Diagnostics. The start after a crash adds the signal and the stack of the crashed thread.
+  Turn its Notidesk addresses into names with `atos` and the dSYM of that build.
+
+The Windows app (`onatakduman/notidesk-windows`) has the same features, names and defaults.
+When you change behaviour here, make the same change there or say what is left.
 
 ## Fixing something
 

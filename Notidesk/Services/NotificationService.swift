@@ -61,6 +61,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// Every registered category. `setNotificationCategories` replaces the whole set, so
     /// it is kept here: re-reading it for each message lost buttons when several arrived
     /// at once.
+    @ObservationIgnored private var loggedState = ""
     @ObservationIgnored private var categories: Set<UNNotificationCategory> = []
     @ObservationIgnored private var registered = false
 
@@ -92,7 +93,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         @unknown default: permission = .unknown
         }
         alertsVisible = settings.alertStyle != .none
-        NSLog("Notidesk notifications: permission=\(permission) alertStyle=\(settings.alertStyle.rawValue)")
+        // Runs whenever the app becomes active; only a change is worth a line.
+        let state = "Notifications: permission=\(permission) alertStyle=\(settings.alertStyle.rawValue)"
+        if state != loggedState {
+            loggedState = state
+            Log.info(state)
+        }
     }
 
     func requestIfNeeded() async {
@@ -101,7 +107,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         do {
             _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
-            NSLog("Notidesk notifications: authorization request failed: \(error.localizedDescription)")
+            Log.error("Asking for notification permission failed", error)
         }
         await refreshPermission()
     }
@@ -183,7 +189,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         center.add(request) { error in
             if let error {
-                NSLog("Notidesk notifications: delivery failed: \(error.localizedDescription)")
+                Log.error("Showing a notification failed", error)
             } else {
                 NSLog("Notidesk notifications: delivered \(identifier)")
             }
@@ -242,6 +248,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
                 try fm.createDirectory(at: soundsDir, withIntermediateDirectories: true)
                 try fm.copyItem(at: source, to: dest)
             } catch {
+                Log.error("Copying a system sound failed", error)
                 return .default
             }
         }
@@ -290,6 +297,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             try FileManager.default.moveItem(at: tempURL, to: dest)
             return try UNNotificationAttachment(identifier: UUID().uuidString, url: dest)
         } catch {
+            Log.error("Loading a notification image failed", error)
             return nil
         }
     }

@@ -34,7 +34,7 @@ enum RevenueCatReporter {
             _ = try await Purchases.shared.syncPurchases()
             UserDefaults.standard.set(id, forKey: reportedKey)
         } catch {
-            NSLog("RevenueCat sync failed: %@", error.localizedDescription)
+            Log.error("RevenueCat sync failed", error)
         }
     }
 }

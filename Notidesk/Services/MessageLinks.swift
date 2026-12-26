@@ -36,7 +36,7 @@ enum MessageLinks {
     @discardableResult
     static func open(_ url: URL) -> Bool {
         guard isSafe(url) else {
-            NSLog("Notidesk: refusing to open a \(url.scheme ?? "relative") link from a message")
+            Log.info("Refused to open a \(url.scheme ?? "relative") link from a message")
             return false
         }
         return NSWorkspace.shared.open(url)

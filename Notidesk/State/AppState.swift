@@ -49,6 +49,7 @@ final class AppState {
     }
 
     init() {
+        Log.start() // first, so that problems while loading are logged
         let persistence = PersistenceService()
         self.persistence = persistence
         self.settings = persistence.loadSettings()

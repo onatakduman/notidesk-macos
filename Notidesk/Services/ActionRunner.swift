@@ -81,12 +81,12 @@ enum ActionRunner {
         do {
             let (_, response) = try await URLSession.shared.data(for: request, delegate: RedirectGuard.shared)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                NSLog("Notidesk http action returned HTTP \(http.statusCode)")
+                Log.info("HTTP action returned HTTP \(http.statusCode)")
                 return .failed(String(localized: "\(url.host ?? "") answered HTTP \(http.statusCode)."))
             }
             return .done
         } catch {
-            NSLog("Notidesk http action failed: \(error.localizedDescription)")
+            Log.error("HTTP action failed", error)
             return .failed(error.localizedDescription)
         }
     }

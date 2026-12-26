@@ -31,7 +31,7 @@ final class LoginItemService {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            NSLog("LoginItem setEnabled(\(enabled)) failed: \(error.localizedDescription)")
+            Log.error("Turning open at login \(enabled ? "on" : "off") failed", error)
             // An item waiting for approval also makes register() throw; the settings
             // page explains that case.
             if SMAppService.mainApp.status != .requiresApproval {

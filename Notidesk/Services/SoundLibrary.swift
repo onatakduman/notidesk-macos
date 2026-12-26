@@ -75,6 +75,7 @@ enum SoundLibrary {
                 try output.write(from: buffer)
             }
         } catch {
+            Log.error("Importing a sound failed", error)
             try? FileManager.default.removeItem(at: dest)
             throw ImportError.unreadable
         }

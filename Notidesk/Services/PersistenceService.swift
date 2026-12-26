@@ -8,7 +8,15 @@ final class PersistenceService: @unchecked Sendable {
     private static let messagesFile = "messages.json"
     private static let settingsFile = "settings.json"
 
-    private let folder: URL
+    /// Where the app keeps its data (Application Support, inside the sandbox container).
+    static let dataFolder: URL = {
+        let base = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.onatakduman.notidesk", isDirectory: true)
+    }()
+
+    private let folder = PersistenceService.dataFolder
     private let writeLock = NSLock()
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -18,11 +26,6 @@ final class PersistenceService: @unchecked Sendable {
     private let decoder = JSONDecoder()
 
     init() {
-        let base = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first ?? FileManager.default.temporaryDirectory
-        let bundleId = Bundle.main.bundleIdentifier ?? "com.onatakduman.notidesk"
-        folder = base.appendingPathComponent(bundleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
@@ -79,7 +82,7 @@ final class PersistenceService: @unchecked Sendable {
 
     /// Keeps a copy of a file that couldn't be (fully) read, before it is overwritten.
     private func keepUnreadable(_ name: String) {
-        NSLog("Persistence: \(name) could not be read completely; keeping a copy")
+        Log.info("\(name) could not be read completely; keeping a copy")
         let copy = url(for: name + ".unreadable")
         try? FileManager.default.removeItem(at: copy)
         try? FileManager.default.copyItem(at: url(for: name), to: copy)
@@ -92,7 +95,7 @@ final class PersistenceService: @unchecked Sendable {
             let data = try encoder.encode(value)
             try data.write(to: url(for: name), options: .atomic)
         } catch {
-            NSLog("Persistence write \(name) failed: \(error.localizedDescription)")
+            Log.error("Writing \(name) failed", error)
         }
     }
 }

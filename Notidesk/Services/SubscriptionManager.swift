@@ -63,7 +63,10 @@ final class SubscriptionManager {
         // connection is dead (e.g. a silently dropped NAT mapping): fail and reconnect.
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = .infinity
-        config.waitsForConnectivity = true
+        // Fail at once when the server is down, and let streamLoop retry. Waiting for
+        // connectivity only ends when the Mac's network changes, so after a server restart
+        // the topic stayed disconnected.
+        config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
     private let publishSession: URLSession = {
@@ -132,7 +135,7 @@ final class SubscriptionManager {
 
     /// Restarts all streams; each resumes from its last message.
     func reconnectAll(reason: String) {
-        NSLog("Notidesk: reconnecting all streams (\(reason))")
+        Log.info("Reconnecting all topics (\(reason))")
         stopAll()
         startAll()
     }
@@ -241,6 +244,7 @@ final class SubscriptionManager {
 
     private func streamLoop(subId: String, token: UUID) async {
         var attempt = 0
+        var loggedError: String? // a server that stays down is logged once
         func report(_ status: ConnectionStatus, _ error: String?) {
             guard streamTokens[subId] == token else { return }
             setStatus(subId, status, error)
@@ -257,7 +261,10 @@ final class SubscriptionManager {
             } catch let error as URLError where error.code == .cancelled {
                 break
             } catch {
-                NSLog("Notidesk: stream \(sub.displayName) failed: \(error.localizedDescription)")
+                if openedStreams.contains(token) || loggedError != error.localizedDescription {
+                    loggedError = error.localizedDescription
+                    Log.error("A topic's connection failed", error)
+                }
                 report(.error, error.localizedDescription)
             }
 
@@ -598,6 +605,7 @@ final class SubscriptionManager {
             let body = String(data: data, encoding: .utf8) ?? ""
             return (false, "HTTP \(http.statusCode): \(truncate(body, 200))")
         } catch {
+            Log.error("Publishing failed", error)
             return (false, error.localizedDescription)
         }
     }

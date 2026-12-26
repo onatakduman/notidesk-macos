@@ -333,7 +333,7 @@ private struct AboutSettings: View {
                         .resizable().frame(width: 48, height: 48)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Notidesk").font(.title3).fontWeight(.semibold)
-                        Text("Version \(appVersion)").foregroundStyle(.secondary)
+                        Text("Version \(Log.appVersion)").foregroundStyle(.secondary)
                         Text("A desktop client for ntfy.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -342,14 +342,9 @@ private struct AboutSettings: View {
             if app.supporter.isSupporter || app.supporter.isAvailable {
                 SupporterSection(store: app.supporter)
             }
+            DiagnosticsSection()
         }
         .formStyle(.grouped)
-    }
-
-    private var appVersion: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(short) (\(build))"
     }
 }
 
@@ -396,6 +391,54 @@ private struct SupporterSection: View {
                 Text(message).font(.caption).foregroundStyle(.red)
             }
         }
+    }
+}
+
+/// The local log of errors and crashes, for problem reports. Nothing is sent.
+private struct DiagnosticsSection: View {
+    @State private var copied = false
+
+    var body: some View {
+        Section("Diagnostics") {
+            Text("Notidesk keeps a log of errors and crashes on this Mac. It is never sent anywhere; copy it when you report a problem. It has no messages or passwords, but can contain server names.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Report a Problem…") { reportProblem() }
+                Button(copied ? "Copied" : "Copy Diagnostics") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Log.report(), forType: .string)
+                    copied = true
+                }
+                Button("Show Log in Finder") {
+                    if let file = Log.currentFile { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+            }
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
+    /// Opens a new GitHub issue. Only the versions are filled in; the log is up to the user.
+    private func reportProblem() {
+        let body = """
+        What happened:
+
+
+        What I was doing:
+
+
+        Diagnostics (Settings > About > Copy Diagnostics; read it before posting, issues are public):
+
+
+        Notidesk \(Log.appVersion), \(Log.systemVersion)
+        """
+        var url = URLComponents(string: "https://github.com/onatakduman/notidesk-macos/issues/new")!
+        url.queryItems = [URLQueryItem(name: "body", value: body)]
+        if let url = url.url { NSWorkspace.shared.open(url) }
     }
 }
 

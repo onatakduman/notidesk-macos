@@ -43,6 +43,7 @@ final class SupporterStore {
         do {
             product = try await Product.products(for: [Self.productID]).first
         } catch {
+            Log.error("Supporter product lookup failed", error)
             product = nil
         }
         await refreshEntitlement()
@@ -89,6 +90,7 @@ final class SupporterStore {
                 break
             }
         } catch {
+            Log.error("Supporter purchase failed", error)
             errorMessage = error.localizedDescription
         }
     }
@@ -99,6 +101,7 @@ final class SupporterStore {
         do {
             try await AppStore.sync()
         } catch {
+            Log.error("Restoring purchases failed", error)
             errorMessage = error.localizedDescription
         }
         await refreshEntitlement()

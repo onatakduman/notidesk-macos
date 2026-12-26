@@ -580,6 +580,16 @@
         }
       }
     },
+    "Copy Diagnostics": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tanılama Bilgisini Kopyala"
+          }
+        }
+      }
+    },
     "Copy Link": {
       "localizations": {
         "tr": {
@@ -786,6 +796,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gönderim"
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tanılama"
           }
         }
       }
@@ -1516,6 +1536,16 @@
         }
       }
     },
+    "Notidesk keeps a log of errors and crashes on this Mac. It is never sent anywhere; copy it when you report a problem. It has no messages or passwords, but can contain server names.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notidesk, hataların ve çökmelerin günlüğünü bu Mac'te tutar. Günlük hiçbir yere gönderilmez; sorun bildirirken siz kopyalarsınız. Mesajlarınızı ve parolalarınızı içermez, ancak sunucu adları içerebilir."
+          }
+        }
+      }
+    },
     "Notidesk shows messages published to your ntfy topics and notifies you as they arrive.": {
       "localizations": {
         "tr": {
@@ -1976,6 +2006,16 @@
         }
       }
     },
+    "Report a Problem…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sorun Bildir…"
+          }
+        }
+      }
+    },
     "Required": {
       "localizations": {
         "tr": {
@@ -2142,6 +2182,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ayarlar…"
+          }
+        }
+      }
+    },
+    "Show Log in Finder": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Günlüğü Finder'da Göster"
           }
         }
       }

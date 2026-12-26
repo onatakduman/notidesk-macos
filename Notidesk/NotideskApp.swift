@@ -227,5 +227,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { TrayConfig.shared.onShutdown?() }
+        Log.stop()
     }
 }

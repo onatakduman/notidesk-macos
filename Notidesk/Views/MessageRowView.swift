@@ -370,6 +370,7 @@ private struct AttachmentView: View {
                 }
                 try FileManager.default.moveItem(at: temp, to: destination)
             } catch {
+                Log.error("Saving an attachment failed", error)
                 saveError = String(localized: "Couldn't save the file: \(error.localizedDescription)")
             }
             saving = false
