@@ -48,22 +48,67 @@ private struct AppCommands: Commands {
             }
         }
         CommandGroup(replacing: .newItem) {
-            Button("Subscribe to Topic…") {
-                ShowMainWindow.shared.action?()
-                app.activeSheet = .subscribe
-            }
+            Button("Subscribe to Topic…") { app.present(.subscribe) }
             .keyboardShortcut("n")
-            Button("Publish Notification…") {
-                ShowMainWindow.shared.action?()
-                app.activeSheet = .publish
-            }
+            Button("Publish Notification…") { app.present(.publish(file: nil)) }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             Divider()
-            Button("Connect an Agent…") {
-                ShowMainWindow.shared.action?()
-                app.activeSheet = .connectAgent(nil)
-            }
+            Button("Connect an Agent…") { app.present(.connectAgent(nil)) }
         }
+        CommandGroup(after: .textEditing) {
+            Button("Search Messages") {
+                ShowMainWindow.shared.action?()
+                app.isSearchFocused = true
+            }
+            .keyboardShortcut("f")
+        }
+        SidebarCommands()
+        CommandMenu("Topic") { TopicCommands(app: app) }
+        CommandGroup(replacing: .help) {
+            Link("ntfy Documentation", destination: AppLinks.ntfyDocs)
+            Button("Report a Problem…") { AppLinks.reportProblem() }
+            Link("Privacy Policy", destination: AppLinks.privacyPolicy)
+        }
+    }
+}
+
+/// The Topic menu: the commands of the topic selected in the main window.
+private struct TopicCommands: View {
+    let app: AppState
+
+    var body: some View {
+        if let sub = app.selectedSubscription {
+            TopicMenuItems(sub: sub).environment(app)
+        } else {
+            Text("No topic selected")
+        }
+        Divider()
+        Button("Mark All as Read") { app.markAllRead() }
+            .disabled(app.totalUnread == 0)
+    }
+}
+
+enum AppLinks {
+    static let ntfyDocs = URL(string: "https://docs.ntfy.sh")!
+    static let privacyPolicy = URL(string: "https://github.com/onatakduman/notidesk-windows/blob/main/PRIVACY.md")!
+
+    /// Opens a new GitHub issue. Only the versions are filled in; the log is up to the user.
+    static func reportProblem() {
+        let body = """
+        What happened:
+
+
+        What I was doing:
+
+
+        Diagnostics (Settings > About > Copy Diagnostics; read it before posting, issues are public):
+
+
+        Notidesk \(Log.appVersion), \(Log.systemVersion)
+        """
+        var url = URLComponents(string: "https://github.com/onatakduman/notidesk-macos/issues/new")!
+        url.queryItems = [URLQueryItem(name: "body", value: body)]
+        if let url = url.url { NSWorkspace.shared.open(url) }
     }
 }
 
@@ -82,8 +127,7 @@ private struct MenuBarContent: View {
                     Button {
                         app.openTopic(server: message.serverUrl, topic: message.topic)
                     } label: {
-                        Text(message.emojiPrefix() + message.displayTitle
-                             + (message.plainBody.isEmpty ? "" : " — " + message.plainBody))
+                        Text(Self.oneLine(message))
                     }
                 }
             }
@@ -97,6 +141,7 @@ private struct MenuBarContent: View {
         Button("Settings…") {
             AppActivation.showInDock()
             openSettings()
+            NSApp.activate(ignoringOtherApps: true) // or it can open behind other apps
         }
         .keyboardShortcut(",")
         Divider()
@@ -105,6 +150,13 @@ private struct MenuBarContent: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    /// A menu as wide as the longest message covered half the screen.
+    private static func oneLine(_ message: NtfyMessage) -> String {
+        let body = message.plainBody.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let text = message.emojiPrefix() + message.displayTitle + (body.isEmpty ? "" : " — " + body)
+        return text.count > 60 ? text.prefix(59).trimmingCharacters(in: .whitespaces) + "…" : text
     }
 }
 
@@ -208,6 +260,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let window, AppActivation.isAppWindow(window) else { return }
                 AppActivation.showInDock()
+            }
+        }
+        // An open sheet makes AppKit refuse to quit, which also stopped a restart of the
+        // Mac, a sign-out and an update until someone closed it.
+        center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            DispatchQueue.main.async {
+                window?.sheets.forEach { $0.preventsApplicationTerminationWhenModal = false }
             }
         }
     }

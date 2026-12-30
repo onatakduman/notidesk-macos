@@ -4,16 +4,15 @@ struct ContentView: View {
     @Environment(AppState.self) private var app
     @Environment(\.openSettings) private var openSettings
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var confirmUnsubscribe: Subscription?
 
     var body: some View {
         @Bindable var app = app
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(confirmUnsubscribe: $confirmUnsubscribe)
+            SidebarView()
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
             TopicFeedView()
-                .searchable(text: $app.searchText, placement: .toolbar,
+                .searchable(text: $app.searchText, isPresented: $app.isSearchFocused, placement: .toolbar,
                             prompt: Text("Search messages"))
                 .navigationTitle(app.selectedSubscription?.displayLabel ?? String(localized: "All notifications"))
                 .navigationSubtitle(subtitle)
@@ -25,22 +24,32 @@ struct ContentView: View {
                 SubscribeSheet(editing: nil)
             case .editSubscription(let sub):
                 SubscribeSheet(editing: sub)
-            case .publish:
+            case .publish(let file):
                 SendSheet(server: app.selectedSubscription?.serverUrl ?? app.settings.defaultServerUrl,
-                          topic: app.selectedSubscription?.topic)
+                          topic: app.selectedSubscription?.topic, file: file)
             case .connectAgent(let sub):
                 AgentSheet(topic: sub)
             }
         }
         .confirmationDialog(
-            "Unsubscribe from \(confirmUnsubscribe?.displayLabel ?? "")?",
-            isPresented: Binding(get: { confirmUnsubscribe != nil },
-                                 set: { if !$0 { confirmUnsubscribe = nil } }),
-            presenting: confirmUnsubscribe
+            "Unsubscribe from \(app.pendingUnsubscribe?.displayLabel ?? "")?",
+            isPresented: Binding(get: { app.pendingUnsubscribe != nil },
+                                 set: { if !$0 { app.pendingUnsubscribe = nil } }),
+            presenting: app.pendingUnsubscribe
         ) { sub in
             Button("Unsubscribe", role: .destructive) { app.unsubscribe(sub) }
         } message: { _ in
             Text("Its messages are removed from this Mac. You can subscribe again at any time.")
+        }
+        .confirmationDialog(
+            deleteTitle,
+            isPresented: Binding(get: { app.pendingDelete != nil },
+                                 set: { if !$0 { app.pendingDelete = nil } }),
+            presenting: app.pendingDelete
+        ) { messages in
+            Button("Delete", role: .destructive) { app.manager.deleteMessages(messages) }
+        } message: { _ in
+            Text("They are removed from this Mac. This can't be undone.")
         }
         #if DEBUG
         .task {
@@ -50,6 +59,11 @@ struct ContentView: View {
             if UserDefaults.standard.bool(forKey: "NotideskShowAgentSheet") { app.activeSheet = .connectAgent(nil) }
         }
         #endif
+    }
+
+    private var deleteTitle: String {
+        let count = app.pendingDelete?.count ?? 0
+        return count == 1 ? String(localized: "Delete 1 message?") : String(localized: "Delete \(count) messages?")
     }
 
     private var subtitle: String {
@@ -69,7 +83,7 @@ struct ContentView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                app.activeSheet = .publish
+                app.present(.publish(file: nil))
             } label: {
                 Label("Publish", systemImage: "square.and.pencil")
             }
@@ -84,13 +98,18 @@ struct ContentView: View {
                 }
                 .help(sub.isMuted ? "Notifications for this topic are off" : "Mute this topic")
 
-                TopicMenu(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+                TopicMenu(sub: sub)
             } else {
                 Menu {
-                    Button("Connect an Agent…") { app.activeSheet = .connectAgent(nil) }
+                    Button("Mark All as Read") { app.markAllRead() }
+                        .disabled(app.totalUnread == 0)
+                    Button("Connect an Agent…") { app.present(.connectAgent(nil)) }
                     Divider()
-                    Button("Clear All Messages", role: .destructive) { app.manager.clearHistory() }
-                        .disabled(app.manager.messages.isEmpty)
+                    // Only what is shown: a search used to be ignored here.
+                    Button(app.isSearching ? "Delete Found Messages…" : "Clear All Messages…", role: .destructive) {
+                        app.confirmDelete(app.currentMessages)
+                    }
+                    .disabled(app.currentMessages.isEmpty)
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -100,21 +119,24 @@ struct ContentView: View {
     }
 }
 
-/// Everything you can do with one topic. Used in the toolbar and the sidebar's
-/// context menu, so both offer the same commands.
+/// Everything you can do with one topic. Used in the toolbar, the menu bar and the
+/// sidebar's context menu, so all offer the same commands.
 struct TopicMenuItems: View {
     @Environment(AppState.self) private var app
     let sub: Subscription
-    @Binding var confirmUnsubscribe: Subscription?
 
     var body: some View {
-        Button("Edit Topic…") { app.activeSheet = .editSubscription(sub) }
+        // While searching in this topic, only what was found.
+        let found = app.isSearching && app.selectedSubscription?.id == sub.id
+        let messages = found ? app.currentMessages
+            : app.manager.messages(serverUrl: sub.serverUrl, topic: sub.topic)
+        Button("Edit Topic…") { app.present(.editSubscription(sub)) }
         Button(sub.isMuted ? "Unmute Notifications" : "Mute Notifications") {
             app.manager.setMuted(sub, !sub.isMuted)
         }
         Divider()
         Button("Send Test Notification") { app.sendTest(sub) }
-        Button("Connect an Agent…") { app.activeSheet = .connectAgent(sub) }
+        Button("Connect an Agent…") { app.present(.connectAgent(sub)) }
         Button("Copy Topic URL") {
             if let url = app.topicURL(sub) {
                 NSPasteboard.general.clearContents()
@@ -125,20 +147,24 @@ struct TopicMenuItems: View {
             if let url = app.topicURL(sub) { NSWorkspace.shared.open(url) }
         }
         Divider()
-        Button("Clear Messages") {
-            app.manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
+        Button(found ? "Delete Found Messages…" : "Clear Messages…") {
+            ShowMainWindow.shared.action?()
+            app.confirmDelete(messages)
         }
-        Button("Unsubscribe…", role: .destructive) { confirmUnsubscribe = sub }
+        .disabled(messages.isEmpty)
+        Button("Unsubscribe…", role: .destructive) {
+            ShowMainWindow.shared.action?()
+            app.pendingUnsubscribe = sub
+        }
     }
 }
 
 private struct TopicMenu: View {
     let sub: Subscription
-    @Binding var confirmUnsubscribe: Subscription?
 
     var body: some View {
         Menu {
-            TopicMenuItems(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+            TopicMenuItems(sub: sub)
         } label: {
             Label("Topic", systemImage: "ellipsis.circle")
         }
@@ -148,7 +174,6 @@ private struct TopicMenu: View {
 
 struct SidebarView: View {
     @Environment(AppState.self) private var app
-    @Binding var confirmUnsubscribe: Subscription?
 
     private var selectionBinding: Binding<NavSelection?> {
         Binding(
@@ -170,7 +195,7 @@ struct SidebarView: View {
                 ForEach(app.manager.subscriptions) { sub in
                     topicRow(sub).tag(NavSelection.topic(sub.id))
                         .contextMenu {
-                            TopicMenuItems(sub: sub, confirmUnsubscribe: $confirmUnsubscribe)
+                            TopicMenuItems(sub: sub)
                         }
                 }
             }
@@ -182,7 +207,7 @@ struct SidebarView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Button {
-                app.activeSheet = .subscribe
+                app.present(.subscribe)
             } label: {
                 Label("Subscribe to Topic", systemImage: "plus")
                     .frame(maxWidth: .infinity)
@@ -193,7 +218,7 @@ struct SidebarView: View {
             .help("Subscribe to a topic (⌘N)")
 
             SettingsLink {
-                Image(systemName: "gearshape")
+                Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
                     .frame(width: 20)
             }
             .controlSize(.large)
@@ -229,6 +254,8 @@ struct SidebarView: View {
                     .frame(width: 9, height: 9)
                     .overlay(Circle().stroke(Color(NSColor.windowBackgroundColor), lineWidth: 1.5))
                     .offset(x: 3, y: 3)
+                    .accessibilityElement()
+                    .accessibilityLabel(statusHelp(sub, status))
             }
             .help(statusHelp(sub, status))
             VStack(alignment: .leading, spacing: 1) {
@@ -267,5 +294,6 @@ private struct UnreadBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Brand.teal, in: Capsule())
+            .accessibilityLabel("\(count) unread")
     }
 }

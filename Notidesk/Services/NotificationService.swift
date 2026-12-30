@@ -155,8 +155,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
 
         // ntfy: min and low priority arrive quietly, without sound.
-        if message.priority >= 3 { content.sound = sound(for: soundKey) }
-        content.interruptionLevel = message.priority <= 2 ? .passive : .active
+        let quiet = message.priority <= 2 || (message.priority < 4 && isBurst())
+        if !quiet { content.sound = sound(for: soundKey) }
+        content.interruptionLevel = quiet ? .passive : .active
         content.relevanceScore = Double(message.priority) / 5.0
         content.threadIdentifier = Self.threadId(message.serverUrl, message.topic)
 
@@ -185,14 +186,21 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    @ObservationIgnored private var recentBanners: [Date] = []
+
+    /// True when several banners were shown in the last seconds. After a night asleep every
+    /// missed message had its own banner and sound; the rest now goes to Notification Center.
+    private func isBurst() -> Bool {
+        recentBanners.removeAll { $0.timeIntervalSinceNow < -15 }
+        if recentBanners.count >= 5 { return true }
+        recentBanners.append(Date())
+        return false
+    }
+
     private func deliver(_ identifier: String, _ content: UNMutableNotificationContent) {
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         center.add(request) { error in
-            if let error {
-                Log.error("Showing a notification failed", error)
-            } else {
-                NSLog("Notidesk notifications: delivered \(identifier)")
-            }
+            if let error { Log.error("Showing a notification failed", error) }
         }
     }
 
@@ -204,10 +212,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         deliver(UUID().uuidString, content)
     }
 
-    /// Removes a message's notification (ntfy "clear").
-    func removeDelivered(messageId: String) {
-        guard !messageId.isEmpty else { return }
-        center.removeDeliveredNotifications(withIdentifiers: [messageId])
+    /// Removes the notifications of messages (ntfy "clear", deleted messages).
+    func removeDelivered(messageIds: [String]) {
+        let ids = messageIds.filter { !$0.isEmpty }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
     /// Removes delivered notifications for a topic (after reading it in the app).
@@ -272,6 +280,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             .map { "\($0.identifier)\($0.options.contains(.foreground) ? "f" : ""):\($0.title)" }
             .joined(separator: "|")
         if !categories.contains(where: { $0.identifier == categoryId }) {
+            // Every new set of buttons adds one; a server could make them all different.
+            if categories.count >= 200 { categories.removeAll() }
             categories.insert(UNNotificationCategory(identifier: categoryId, actions: buttons,
                                                      intentIdentifiers: [], options: []))
             center.setNotificationCategories(categories)
@@ -279,12 +289,20 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         return categoryId
     }
 
+    /// Limits the whole download, not only the pauses in it: the notification waits for it.
+    private static let imageSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 20
+        return URLSession(configuration: config)
+    }()
+
     /// Downloads an image to a temp file and wraps it as a notification attachment.
     private static func downloadAttachment(_ url: URL, auth: String?, mimeType: String?) async -> UNNotificationAttachment? {
         var request = URLRequest(url: url, timeoutInterval: 15)
         if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
         do {
-            let (tempURL, response) = try await URLSession.shared.download(for: request, delegate: RedirectGuard.shared)
+            let (tempURL, response) = try await imageSession.download(for: request, delegate: RedirectGuard.shared)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
             var ext = url.pathExtension.lowercased()
             if ext.isEmpty || ext.count > 5 {
@@ -319,8 +337,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // Show even while Notidesk is in the foreground.
-        completionHandler([.banner, .list, .sound])
+        // Show even while Notidesk is in the foreground, but quiet ones only in the list.
+        let quiet = notification.request.content.interruptionLevel == .passive
+        completionHandler(quiet ? [.list] : [.banner, .list, .sound])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

@@ -194,7 +194,7 @@ struct AgentSheet: View {
         func add(_ url: String) {
             var u = url.trimmingCharacters(in: .whitespaces)
             while u.hasSuffix("/") { u.removeLast() }
-            guard !u.isEmpty, !list.contains(where: { ServerCredential.sameServer($0, u) }) else { return }
+            guard MessageLinks.webURL(u) != nil, !list.contains(where: { ServerCredential.sameServer($0, u) }) else { return }
             list.append(u)
         }
         add(app.settings.defaultServerUrl)

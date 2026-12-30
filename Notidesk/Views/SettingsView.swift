@@ -64,8 +64,7 @@ private struct GeneralSettings: View {
                 LanguagePicker()
             }
             Section {
-                TextField("Default server", text: settingBinding(app, \.defaultServerUrl),
-                          prompt: Text("https://ntfy.sh"))
+                DefaultServerField()
                 Picker("Message order", selection: settingBinding(app, \.newestFirst)) {
                     Text("Newest on top").tag(true)
                     Text("Oldest on top").tag(false)
@@ -85,6 +84,30 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The default server. Saved only while it is a usable address, not after every key.
+private struct DefaultServerField: View {
+    @Environment(AppState.self) private var app
+    @State private var text: String?
+
+    private var typed: String { text ?? app.settings.defaultServerUrl }
+    private var isValid: Bool {
+        typed.trimmingCharacters(in: .whitespaces).isEmpty || MessageLinks.webURL(typed) != nil
+    }
+
+    var body: some View {
+        TextField("Default server", text: Binding(get: { typed }, set: { value in
+            text = value
+            guard isValid else { return }
+            let server = value.trimmingCharacters(in: .whitespaces)
+            app.updateSettings { $0.defaultServerUrl = server.isEmpty ? "https://ntfy.sh" : server }
+        }), prompt: Text("https://ntfy.sh"))
+        if !isValid {
+            Text("Not saved: enter an address that starts with https:// or http://.")
+                .font(.caption).foregroundStyle(.red)
+        }
     }
 }
 
@@ -129,7 +152,7 @@ private struct NotificationSettings: View {
                     Text("Low priority and above").tag(2)
                     Text("Default priority and above").tag(3)
                     Text("High priority and above").tag(4)
-                    Text("Urgent only").tag(5)
+                    Text("Max only").tag(5)
                 }
                 .disabled(!app.settings.notificationsEnabled)
                 HStack {
@@ -138,7 +161,7 @@ private struct NotificationSettings: View {
                     }
                     Button {
                         app.notifications.previewSound(app.settings.notificationSound)
-                    } label: { Image(systemName: "play.circle") }
+                    } label: { Label("Play sound", systemImage: "play.circle").labelStyle(.iconOnly) }
                     .buttonStyle(.borderless)
                     .help("Play sound")
                 }
@@ -151,7 +174,7 @@ private struct NotificationSettings: View {
                     }
                     Button {
                         app.notifications.previewSound(app.settings.soundKey(forPriority: 4))
-                    } label: { Image(systemName: "play.circle") }
+                    } label: { Label("Play sound", systemImage: "play.circle").labelStyle(.iconOnly) }
                     .buttonStyle(.borderless)
                     .help("Play sound")
                 }
@@ -167,12 +190,12 @@ private struct NotificationSettings: View {
                         Spacer()
                         Button {
                             app.notifications.previewSound(sound.key)
-                        } label: { Image(systemName: "play.circle") }
+                        } label: { Label("Play sound", systemImage: "play.circle").labelStyle(.iconOnly) }
                         .buttonStyle(.borderless)
                         .help("Play sound")
                         Button {
                             app.removeCustomSound(sound)
-                        } label: { Image(systemName: "trash") }
+                        } label: { Label("Remove sound", systemImage: "trash").labelStyle(.iconOnly) }
                         .buttonStyle(.borderless)
                         .help("Remove sound")
                     }
@@ -271,6 +294,7 @@ private struct AccountSettings: View {
     /// Drives the editor sheet. `.sheet(item:)` hands the sheet the value it was
     /// opened with, so the fields are filled in when editing.
     @State private var editor: CredentialEditorSheet.Target?
+    @State private var removing: ServerCredential?
 
     var body: some View {
         Form {
@@ -289,17 +313,15 @@ private struct AccountSettings: View {
                             }
                             Spacer()
                             Button("Edit…") { editor = .edit(cred) }
-                            Button(role: .destructive) {
-                                app.updateSettings { $0.credentials.removeAll { $0.id == cred.id } }
-                            } label: { Image(systemName: "trash") }
+                            Button(role: .destructive) { removing = cred } label: {
+                                Label("Remove account", systemImage: "trash").labelStyle(.iconOnly)
+                            }
                             .buttonStyle(.borderless)
                             .help("Remove account")
                         }
                         .contextMenu {
                             Button("Edit…") { editor = .edit(cred) }
-                            Button("Remove", role: .destructive) {
-                                app.updateSettings { $0.credentials.removeAll { $0.id == cred.id } }
-                            }
+                            Button("Remove…", role: .destructive) { removing = cred }
                         }
                     }
                 }
@@ -316,6 +338,17 @@ private struct AccountSettings: View {
         .formStyle(.grouped)
         .sheet(item: $editor) { target in
             CredentialEditorSheet(target: target)
+        }
+        .confirmationDialog(
+            "Remove the account for \(removing?.hostLabel ?? "")?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            presenting: removing
+        ) { cred in
+            Button("Remove", role: .destructive) {
+                app.updateSettings { $0.credentials.removeAll { $0.id == cred.id } }
+            }
+        } message: { _ in
+            Text("Topics on this server without their own sign-in can't sign in any more.")
         }
     }
 }
@@ -337,14 +370,16 @@ private struct AboutSettings: View {
                         Text("A desktop client for ntfy.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Link("ntfy documentation", destination: URL(string: "https://docs.ntfy.sh")!)
+                Link("ntfy documentation", destination: AppLinks.ntfyDocs)
+                Link("Privacy Policy", destination: AppLinks.privacyPolicy)
             }
-            if app.supporter.isSupporter || app.supporter.isAvailable {
+            if app.supporter.isOffered {
                 SupporterSection(store: app.supporter)
             }
             DiagnosticsSection()
         }
         .formStyle(.grouped)
+        .task { await app.supporter.loadIfNeeded() }
     }
 }
 
@@ -372,13 +407,19 @@ private struct SupporterSection: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button {
-                        Task { await store.purchase() }
-                    } label: {
-                        Label("Become a Supporter – \(store.product?.displayPrice ?? "")",
-                              systemImage: "heart")
+                    if let product = store.product {
+                        Button {
+                            Task { await store.purchase() }
+                        } label: {
+                            Label("Become a Supporter – \(product.displayPrice)", systemImage: "heart")
+                        }
+                        .disabled(store.isPurchasing)
+                    } else if store.lookupFailed {
+                        Text("Couldn't reach the App Store.").foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await store.load() } }
+                    } else {
+                        ProgressView().controlSize(.small)
                     }
-                    .disabled(store.isPurchasing || store.product == nil)
                     if store.isPurchasing { ProgressView().controlSize(.small) }
                     Spacer()
                     Button("Restore Purchases") {
@@ -389,6 +430,9 @@ private struct SupporterSection: View {
             }
             if let message = store.errorMessage {
                 Text(message).font(.caption).foregroundStyle(.red)
+            }
+            if let notice = store.notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -404,7 +448,7 @@ private struct DiagnosticsSection: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Report a Problem…") { reportProblem() }
+                Button("Report a Problem…") { AppLinks.reportProblem() }
                 Button(copied ? "Copied" : "Copy Diagnostics") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(Log.report(), forType: .string)
@@ -420,25 +464,6 @@ private struct DiagnosticsSection: View {
             try? await Task.sleep(for: .seconds(2))
             copied = false
         }
-    }
-
-    /// Opens a new GitHub issue. Only the versions are filled in; the log is up to the user.
-    private func reportProblem() {
-        let body = """
-        What happened:
-
-
-        What I was doing:
-
-
-        Diagnostics (Settings > About > Copy Diagnostics; read it before posting, issues are public):
-
-
-        Notidesk \(Log.appVersion), \(Log.systemVersion)
-        """
-        var url = URLComponents(string: "https://github.com/onatakduman/notidesk-macos/issues/new")!
-        url.queryItems = [URLQueryItem(name: "body", value: body)]
-        if let url = url.url { NSWorkspace.shared.open(url) }
     }
 }
 
@@ -489,7 +514,11 @@ enum AppLanguage: String {
     static func relaunch() {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+            if let error {
+                Log.error("Restarting failed", error) // stay open: nothing would replace this copy
+                return
+            }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }

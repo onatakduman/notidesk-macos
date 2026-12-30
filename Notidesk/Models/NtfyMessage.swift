@@ -156,7 +156,7 @@ struct NtfyMessage: Codable, Identifiable, Hashable {
     var attachmentLabel: String {
         guard let a = attachment else { return "" }
         let n = (a.name ?? "").trimmingCharacters(in: .whitespaces)
-        return n.isEmpty ? "attachment" : n
+        return n.isEmpty ? String(localized: "Attachment") : n
     }
 
     var iconURL: URL? {

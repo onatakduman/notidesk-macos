@@ -420,42 +420,12 @@
         }
       }
     },
-    "Clear All Messages": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tüm Mesajları Temizle"
-          }
-        }
-      }
-    },
-    "Clear Messages": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mesajları Temizle"
-          }
-        }
-      }
-    },
     "Click URL": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Tıklama URL'si"
-          }
-        }
-      }
-    },
-    "Click link, icon, attachments, email, delayed delivery and action buttons.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tıklama bağlantısı, simge, ekler, e-posta, gecikmeli gönderim ve eylem düğmeleri."
           }
         }
       }
@@ -676,16 +646,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yayımlanamadı: %@"
-          }
-        }
-      }
-    },
-    "Couldn't read the file: %@": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dosya okunamadı: %@"
           }
         }
       }
@@ -2706,26 +2666,6 @@
         }
       }
     },
-    "Urgent": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Acil"
-          }
-        }
-      }
-    },
-    "Urgent only": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yalnızca acil"
-          }
-        }
-      }
-    },
     "Username": {
       "localizations": {
         "tr": {
@@ -2876,6 +2816,356 @@
     },
     "•": {
       "shouldTranslate": false
+    },
+    "%lld unread": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld okunmamış"
+          }
+        }
+      }
+    },
+    "A message can have one file. Drop one file at a time.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir mesaja tek dosya eklenebilir. Dosyaları tek tek bırakın."
+          }
+        }
+      }
+    },
+    "Attach a file": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya ekle"
+          }
+        }
+      }
+    },
+    "Canceled.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İptal edildi."
+          }
+        }
+      }
+    },
+    "Clear All Messages…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm Mesajları Temizle…"
+          }
+        }
+      }
+    },
+    "Clear Messages…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mesajları Temizle…"
+          }
+        }
+      }
+    },
+    "Click link, icon, linked files, email, delayed delivery and action buttons.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tıklama bağlantısı, simge, bağlantılı dosyalar, e-posta, gecikmeli gönderim ve eylem düğmeleri."
+          }
+        }
+      }
+    },
+    "Couldn't reach the App Store.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store'a ulaşılamadı."
+          }
+        }
+      }
+    },
+    "Delete %lld messages?": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld mesaj silinsin mi?"
+          }
+        }
+      }
+    },
+    "Delete 1 message?": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 mesaj silinsin mi?"
+          }
+        }
+      }
+    },
+    "Delete Found Messages…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bulunan Mesajları Sil…"
+          }
+        }
+      }
+    },
+    "Drop a file here": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosyayı buraya bırakın"
+          }
+        }
+      }
+    },
+    "Mark All as Read": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tümünü Okundu Say"
+          }
+        }
+      }
+    },
+    "Max only": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca en yüksek"
+          }
+        }
+      }
+    },
+    "No earlier purchase was found for this Apple Account.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Apple Hesabı için önceki bir satın alma bulunamadı."
+          }
+        }
+      }
+    },
+    "No topic selected": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konu seçilmedi"
+          }
+        }
+      }
+    },
+    "Not saved: enter an address that starts with https:// or http://.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaydedilmedi: https:// veya http:// ile başlayan bir adres girin."
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamam"
+          }
+        }
+      }
+    },
+    "Privacy Policy": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gizlilik Politikası"
+          }
+        }
+      }
+    },
+    "Remove the account for %@?": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hesabı kaldırılsın mı?"
+          }
+        }
+      }
+    },
+    "Remove…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaldır…"
+          }
+        }
+      }
+    },
+    "Search Messages": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mesajlarda Ara"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarlar"
+          }
+        }
+      }
+    },
+    "The connection closed during the upload. The file may be too large for this server.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yükleme sırasında bağlantı kesildi. Dosya bu sunucu için çok büyük olabilir."
+          }
+        }
+      }
+    },
+    "The file is too large for this server, or its upload limit is used up (HTTP %lld).": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya bu sunucu için çok büyük ya da yükleme sınırı doldu (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "The file “%@” can't be read.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” dosyası okunamıyor."
+          }
+        }
+      }
+    },
+    "The server didn't confirm the message. Check the server URL: an http:// address may need to be https://.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunucu mesajı onaylamadı. Sunucu adresini kontrol edin: http:// yerine https:// gerekebilir."
+          }
+        }
+      }
+    },
+    "The server refused access (HTTP %lld). Check the sign-in for this topic.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunucu erişimi reddetti (HTTP %lld). Bu konunun oturum bilgilerini kontrol edin."
+          }
+        }
+      }
+    },
+    "The test notification wasn't sent": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test bildirimi gönderilemedi"
+          }
+        }
+      }
+    },
+    "They are removed from this Mac. This can't be undone.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac'ten kaldırılırlar. Bu işlem geri alınamaz."
+          }
+        }
+      }
+    },
+    "This can't be attached. Drop a file, not a folder.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu öğe eklenemez. Klasör değil, dosya bırakın."
+          }
+        }
+      }
+    },
+    "Too many requests or connections for this server (HTTP %lld). Try again later.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sunucu için çok fazla istek ya da bağlantı var (HTTP %lld). Daha sonra yeniden deneyin."
+          }
+        }
+      }
+    },
+    "Topics on this server without their own sign-in can't sign in any more.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sunucuda kendi oturum bilgisi olmayan konular artık oturum açamaz."
+          }
+        }
+      }
+    },
+    "Try Again": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden Dene"
+          }
+        }
+      }
+    },
+    "ntfy Documentation": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ntfy Belgeleri"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

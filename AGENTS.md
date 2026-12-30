@@ -37,7 +37,9 @@ payments outside In-App Purchase in the App Store build.
 | `Notidesk/Views/SettingsView.swift` | Settings window (⌘,): General, Notifications (permission status, test), Accounts, About (Supporter, Diagnostics) |
 | `Notidesk/Views/MessageText.swift` | Markdown rendering for message bodies |
 | `Notidesk/Models/EmojiShortcodes.swift` | Tag → emoji table (generated from github/gemoji) |
-| `Notidesk/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support |
+| `Notidesk/Services/PersistenceService.swift` | JSON state in the sandbox container's Application Support. One background queue writes in call order; topics and settings keep a `.bak` that is restored when the file is damaged |
+| `Notidesk/Services/ServerError.swift` | Texts for refused requests (401/403/413/429) and `HeaderText.encode` for header values |
+| `Notidesk/Views/FileDrop.swift` | `.fileDrop`: one dropped file, no folders |
 | `Notidesk/Views/` | SwiftUI views and sheets |
 | `Notidesk/Services/SupporterStore.swift` | Optional "Notidesk Supporter" non-consumable IAP (`com.onatakduman.notidesk.supporter`, $4.99, StoreKit 2). Unlocks nothing: every feature stays free; owners only see a thank-you badge in Settings. Hidden when no App Store product loads (the DMG build) |
 | `Notidesk/Services/RevenueCatReporter.swift` | Reports a Supporter purchase to RevenueCat (SwiftPM `purchases-ios-spm`). StoreKit still sells and decides who is a supporter; the SDK starts only when there is a purchase to report, so it never runs for other users. The `appl_` key in it is public; the App Store In-App Purchase `.p8` key belongs only in the RevenueCat dashboard. The first release with a key set needs `PRIVACY.md` (Windows repo) and the App Privacy answers in App Store Connect (Purchase History) updated |
@@ -55,6 +57,19 @@ payments outside In-App Purchase in the App Store build.
 The Windows app (`onatakduman/notidesk-windows`) has the same features, names and defaults.
 When you change behaviour here, make the same change there or say what is left.
 
+## Pitfalls we already hit
+
+- **Header values:** URLSession cuts a header at the first character outside Latin-1. Pass
+  every value through `HeaderText.encode` (RFC 2047, which ntfy decodes).
+- **Connections per host:** the default of 6 leaves the seventh topic waiting forever.
+- **Don't read the stream with `bytes.lines`:** it also breaks at U+0085 and U+2028.
+- **An open sheet stops the app from quitting**, and with it a restart of the Mac. The app
+  delegate clears `preventsApplicationTerminationWhenModal` for every sheet.
+- **Open sheets with `AppState.present`**: setting `activeSheet` replaces an open sheet and
+  throws away what was typed.
+- **Show errors below a `Form`, not in it:** a form scrolls, and the message ends up out of sight.
+- **Uploads read from disk** (`upload(fromFile:)`); hold the security scope until they end.
+
 ## Fixing something
 
 1. Reproduce first; the Windows app is the behavioral reference.
@@ -66,7 +81,8 @@ When you change behaviour here, make the same change there or say what is left.
    - The sandbox container (`~/Library/Containers/com.onatakduman.notidesk`) is not writable
      from a shell. To seed test data, build once with `CODE_SIGN_ENTITLEMENTS=` (no
      sandbox); the app then uses `~/Library/Application Support/com.onatakduman.notidesk`.
-     Delete that folder afterwards.
+     Delete that folder afterwards. Add `PRODUCT_BUNDLE_IDENTIFIER=<other id>` to keep the
+     installed app's data out of the test. Such a build may not show notifications.
    - To test the Supporter purchase, run from Xcode (the scheme uses `Notidesk.storekit`; no
      real payment). The scheme also has two disabled launch arguments,
      `-NotideskShowSettings YES` and `-NotideskSettingsTab about` (Debug builds only), that

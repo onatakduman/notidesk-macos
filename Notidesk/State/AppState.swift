@@ -7,7 +7,8 @@ import Observation
 enum ActiveSheet: Identifiable {
     case subscribe
     case editSubscription(Subscription)
-    case publish
+    /// With a file already attached if one was dropped or chosen.
+    case publish(file: URL?)
     case connectAgent(Subscription?)
 
     var id: String {
@@ -18,6 +19,15 @@ enum ActiveSheet: Identifiable {
         case .connectAgent(let sub): return "agent-\(sub?.id ?? "new")"
         }
     }
+}
+
+/// An unsent message in a topic's compose bar.
+struct Draft: Equatable {
+    var text = ""
+    var title = ""
+    var tags = ""
+    var priority = 3
+    var error: String?
 }
 
 /// Which sidebar entry is selected.
@@ -42,11 +52,23 @@ final class AppState {
     var selection: NavSelection = .all
     /// The sheet shown over the main window (also driven by menu commands).
     var activeSheet: ActiveSheet?
+    /// Waiting for the user to confirm: a topic to leave, or messages to delete.
+    var pendingUnsubscribe: Subscription?
+    var pendingDelete: [NtfyMessage]?
+    /// Every topic's unsent message, by subscription id. One text for all of them sent what
+    /// was typed for one topic to another.
+    var drafts: [String: Draft] = [:]
     /// Text typed in the toolbar search field; filters the feed.
     var searchText = ""
+    var isSearchFocused = false
     var unreadCounts: [String: Int] = [:] {
         didSet { updateBadge() }
     }
+
+    /// Keeps macOS from slowing down the app's network and timers while no window is open
+    /// (App Nap): messages came late. The Mac itself may still sleep.
+    @ObservationIgnored private let activity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiatedAllowingIdleSystemSleep, reason: "Receiving notifications")
 
     init() {
         Log.start() // first, so that problems while loading are logged
@@ -58,6 +80,7 @@ final class AppState {
 
         manager.credentialsProvider = { [weak self] in self?.settings.credentials ?? [] }
         manager.onMessages = { [weak self] messages in self?.handleIncoming(messages) }
+        manager.onDeleted = { [weak self] messages in self?.messagesDeleted(messages) }
         notifications.onOpenTopic = { [weak self] server, topic in self?.openTopic(server: server, topic: topic) }
         notifications.onAction = { [weak self] id, server, topic, index in
             self?.runNotificationAction(messageId: id, server: server, topic: topic, index: index)
@@ -76,8 +99,13 @@ final class AppState {
                 guard let self else { return }
                 self.loginItem.refresh()
                 await self.notifications.refreshPermission()
-                self.markSelectionRead()
+                self.mainWindowShown()
+                await self.supporter.loadIfNeeded()
             }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.mainWindowShown() }
         }
     }
 
@@ -104,6 +132,25 @@ final class AppState {
         if unread != unreadCounts { unreadCounts = unread }
     }
 
+    /// The topic on screen counts as read. Not when only Settings is open: that marked
+    /// messages read that nobody had seen.
+    private func mainWindowShown() {
+        guard NSApp.isActive, MainWindowTracker.shared.isVisible else { return }
+        markSelectionRead()
+    }
+
+    /// Deleted messages lose their notifications, and a topic can't have more unread
+    /// messages than messages.
+    private func messagesDeleted(_ deleted: [NtfyMessage]) {
+        notifications.removeDelivered(messageIds: deleted.map(\.id))
+        var unread = unreadCounts
+        for sub in manager.subscriptions where unread[sub.id] != nil {
+            let left = manager.messages(serverUrl: sub.serverUrl, topic: sub.topic).count
+            unread[sub.id] = left == 0 ? nil : min(unread[sub.id] ?? 0, left)
+        }
+        if unread != unreadCounts { unreadCounts = unread }
+    }
+
     // MARK: - Message actions
 
     /// Runs a message's action button. Returns why it failed, or nil. With `clear` set,
@@ -111,7 +158,7 @@ final class AppState {
     func run(_ action: NtfyAction, of message: NtfyMessage) async -> String? {
         switch await ActionRunner.run(action) {
         case .done:
-            if action.clear == true { notifications.removeDelivered(messageId: message.id) }
+            if action.clear == true { notifications.removeDelivered(messageIds: [message.id]) }
             return nil
         case .failed(let reason):
             return reason
@@ -149,6 +196,7 @@ final class AppState {
 
     /// Opens the main window on a topic (notification click).
     func openTopic(server: String, topic: String) {
+        searchText = "" // or the message could be hidden by an old search
         if let sub = subscription(server: server, topic: topic) {
             select(.topic(sub.id))
         }
@@ -161,6 +209,14 @@ final class AppState {
         if let sub = selectedSubscription {
             notifications.removeDelivered(serverUrl: sub.serverUrl, topic: sub.topic)
         }
+    }
+
+    /// "Mark All as Read".
+    func markAllRead() {
+        for sub in manager.subscriptions where unread(for: sub) > 0 {
+            notifications.removeDelivered(serverUrl: sub.serverUrl, topic: sub.topic)
+        }
+        unreadCounts = [:]
     }
 
     var selectedSubscription: Subscription? {
@@ -213,27 +269,36 @@ final class AppState {
 
     // MARK: - Topic actions
 
-    func clearCurrent() {
-        if let sub = selectedSubscription {
-            manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
-        } else {
-            manager.clearHistory()
-        }
+    /// Asks before deleting: there is no way to get messages back.
+    func confirmDelete(_ messages: [NtfyMessage]) {
+        if !messages.isEmpty { pendingDelete = messages }
+    }
+
+    /// Opens a sheet over the main window, unless one is open: replacing it would throw away
+    /// what was typed.
+    func present(_ sheet: ActiveSheet) {
+        ShowMainWindow.shared.action?()
+        if activeSheet == nil { activeSheet = sheet } else { NSSound.beep() }
     }
 
     func sendTest(_ sub: Subscription) {
         Task {
-            await manager.publishQuick(
+            let result = await manager.publishQuick(
                 serverUrl: sub.serverUrl, topic: sub.topic,
                 message: String(localized: "This is a test notification sent from Notidesk."),
                 title: String(localized: "Test"), priority: 3, tags: "white_check_mark", own: false)
+            if !result.success {
+                notifications.showInfo(title: String(localized: "The test notification wasn't sent"),
+                                       body: result.error ?? "")
+            }
         }
     }
 
     func unsubscribe(_ sub: Subscription) {
-        manager.clearMessages(serverUrl: sub.serverUrl, topic: sub.topic)
+        manager.deleteMessages(manager.messages(serverUrl: sub.serverUrl, topic: sub.topic))
         manager.removeSubscription(sub)
         unreadCounts[sub.id] = nil
+        drafts[sub.id] = nil
         if selectedSubscription?.id == sub.id { selection = .all }
     }
 
@@ -266,10 +331,7 @@ final class AppState {
         persistSettings()
     }
 
-    func persistSettings() {
-        let snapshot = settings
-        Task.detached { [persistence] in persistence.saveSettings(snapshot) }
-    }
+    func persistSettings() { persistence.saveSettings(settings) }
 
     // MARK: - Custom sounds
 
@@ -297,8 +359,9 @@ final class AppState {
 
     func shutdown() {
         manager.stopAll()
-        manager.flush()
+        manager.save()
         persistence.saveSettings(settings)
+        persistence.waitForWrites()
     }
 }
 

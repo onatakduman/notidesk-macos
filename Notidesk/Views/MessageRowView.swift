@@ -133,9 +133,9 @@ struct MessageRowView: View {
 
     private var hoverActions: some View {
         HStack(spacing: 2) {
-            Button { copyBody() } label: { Image(systemName: "doc.on.doc") }
+            Button { copyBody() } label: { Label("Copy Message", systemImage: "doc.on.doc").labelStyle(.iconOnly) }
                 .help("Copy message")
-            Button { app.manager.deleteMessage(message) } label: { Image(systemName: "trash") }
+            Button { app.manager.deleteMessages([message]) } label: { Label("Delete", systemImage: "trash").labelStyle(.iconOnly) }
                 .help("Delete message")
         }
         .buttonStyle(.borderless)
@@ -158,10 +158,10 @@ struct MessageRowView: View {
             Button("Open Attachment") { MessageLinks.open(url) }
         }
         Divider()
-        Button("Delete", role: .destructive) { app.manager.deleteMessage(message) }
+        Button("Delete", role: .destructive) { app.manager.deleteMessages([message]) }
     }
 
-    private func copyBody() { copy(message.displayBody) }
+    private func copyBody() { copy(message.displayBody.isEmpty ? message.displayTitle : message.displayBody) }
 
     private func copy(_ s: String) {
         NSPasteboard.general.clearContents()
@@ -239,7 +239,7 @@ private struct PriorityBadge: View {
                 .foregroundStyle(Brand.amber)
                 .background(Brand.amber.opacity(0.15), in: Capsule())
         case 5:
-            Label("Urgent", systemImage: "exclamationmark.2")
+            Label("Max", systemImage: "exclamationmark.2")
                 .labelStyle(.titleAndIcon)
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -366,9 +366,11 @@ private struct AttachmentView: View {
                     throw URLError(.badServerResponse)
                 }
                 if FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.removeItem(at: destination)
+                    // Swaps the files, so the old one survives if this fails.
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: temp)
+                } else {
+                    try FileManager.default.moveItem(at: temp, to: destination)
                 }
-                try FileManager.default.moveItem(at: temp, to: destination)
             } catch {
                 Log.error("Saving an attachment failed", error)
                 saveError = String(localized: "Couldn't save the file: \(error.localizedDescription)")

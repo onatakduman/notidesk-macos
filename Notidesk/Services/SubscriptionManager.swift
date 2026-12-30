@@ -23,6 +23,8 @@ final class SubscriptionManager {
     /// Raised on the main actor with new messages, oldest first, that this app did
     /// not publish itself (own messages are recorded in history only).
     @ObservationIgnored var onMessages: (([NtfyMessage]) -> Void)?
+    /// Raised after the user deleted messages (not when old ones are trimmed).
+    @ObservationIgnored var onDeleted: (([NtfyMessage]) -> Void)?
     /// Supplies saved credentials for fallback auth resolution.
     @ObservationIgnored var credentialsProvider: () -> [ServerCredential] = { [] }
 
@@ -31,8 +33,8 @@ final class SubscriptionManager {
     /// One token per running stream loop. A loop only reports status while its
     /// token is current, so a stopped loop can't overwrite a restarted one's state.
     @ObservationIgnored private var streamTokens: [String: UUID] = [:]
-    /// Tokens of stream loops whose current connection got as far as "open".
-    @ObservationIgnored private var openedStreams: Set<UUID> = []
+    /// Stream loops whose current connection got as far as "open", with the server's time then.
+    @ObservationIgnored private var openedStreams: [UUID: Int64] = [:]
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var lastPath: NWPath?
@@ -67,11 +69,15 @@ final class SubscriptionManager {
         // connectivity only ends when the Mac's network changes, so after a server restart
         // the topic stayed disconnected.
         config.waitsForConnectivity = false
+        // Every topic holds a connection. The default of 6 per server left the seventh topic
+        // waiting forever on servers without HTTP/2.
+        config.httpMaximumConnectionsPerHost = 1000
         return URLSession(configuration: config)
     }()
     private let publishSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30
+        // Without any data moving: a large upload may take as long as it needs.
+        config.timeoutIntervalForRequest = 60
         return URLSession(configuration: config)
     }()
 
@@ -83,7 +89,8 @@ final class SubscriptionManager {
     func initialize(maxHistory: Int) {
         self.maxHistory = max(50, maxHistory)
         subscriptions = persistence.loadSubscriptions()
-        messages = persistence.loadMessages()
+        // Newest first; older versions could save them mixed up.
+        messages = persistence.loadMessages().sorted { $0.time > $1.time }
         seenMessageIds = Set(messages.map(\.id).filter { !$0.isEmpty })
         // Topics saved by older versions have no resume point or time yet: take them
         // from the newest message in history.
@@ -208,9 +215,28 @@ final class SubscriptionManager {
         saveSubscriptions()
     }
 
-    func saveSubscriptions() {
-        let snapshot = subscriptions
-        Task.detached { [persistence] in persistence.saveSubscriptions(snapshot) }
+    func saveSubscriptions() { persistence.saveSubscriptions(subscriptions) }
+
+    /// A saved account changed. Topics get a copy of the sign-in when they are added, so
+    /// those that still have the old one take the new one; topics without their own use the
+    /// account directly. All of the server's topics reconnect.
+    func updateSignIn(from old: ServerCredential, to new: ServerCredential) {
+        flushInbox()
+        for idx in subscriptions.indices {
+            let sub = subscriptions[idx]
+            let onServer = [old, new].contains { ServerCredential.sameServer($0.serverUrl, sub.serverUrl) }
+            guard onServer else { continue }
+            if sub.authMode != .none, ServerCredential.sameServer(new.serverUrl, sub.serverUrl),
+               sub.authorizationHeader() == old.authorizationHeader() {
+                subscriptions[idx].authMode = new.authMode
+                subscriptions[idx].token = new.token
+                subscriptions[idx].username = new.username
+                subscriptions[idx].password = new.password
+            }
+            stop(subscriptions[idx])
+            start(subscriptions[idx])
+        }
+        saveSubscriptions()
     }
 
     func startAll() { for sub in subscriptions { start(sub) } }
@@ -253,7 +279,8 @@ final class SubscriptionManager {
         while !Task.isCancelled {
             guard let sub = subscriptions.first(where: { $0.id == subId }) else { break }
             report(.connecting, nil)
-            openedStreams.remove(token)
+            openedStreams[token] = nil
+            var refused: ServerError?
             do {
                 try await streamOnce(sub: sub, sinceId: resumePoint(for: sub), token: token)
             } catch is CancellationError {
@@ -261,7 +288,8 @@ final class SubscriptionManager {
             } catch let error as URLError where error.code == .cancelled {
                 break
             } catch {
-                if openedStreams.contains(token) || loggedError != error.localizedDescription {
+                refused = error as? ServerError
+                if openedStreams[token] != nil || loggedError != error.localizedDescription {
                     loggedError = error.localizedDescription
                     Log.error("A topic's connection failed", error)
                 }
@@ -273,10 +301,12 @@ final class SubscriptionManager {
             flushInbox()
 
             // A connection that got as far as "open" was healthy: start backing off
-            // from scratch. Repeated failures back off up to 30s.
-            let opened = openedStreams.contains(token)
-            attempt = opened ? 1 : min(attempt + 1, 6)
-            let delaySeconds = min(30, Int(pow(2.0, Double(attempt))))
+            // from scratch. Repeated failures back off up to 30s, or 5 minutes when the
+            // server refuses us: asking again soon only makes a rate limit last longer.
+            let opened = openedStreams[token] != nil
+            attempt = opened ? 1 : min(attempt + 1, 9)
+            var delaySeconds = min(refused?.retrySlowly == true ? 300 : 30, Int(pow(2.0, Double(attempt))))
+            if let wait = refused?.retryAfter { delaySeconds = max(delaySeconds, min(wait, 600)) }
             if !opened { report(.error, lastErrors[subId] ?? String(localized: "Reconnecting…")) }
             do {
                 try await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
@@ -284,7 +314,7 @@ final class SubscriptionManager {
                 break
             }
         }
-        openedStreams.remove(token)
+        openedStreams[token] = nil
         report(.disconnected, nil)
     }
 
@@ -316,8 +346,8 @@ final class SubscriptionManager {
         }
 
         let id = sub.id, serverUrl = sub.serverUrl
-        try await Self.readStream(streamSession, request, onOpen: { [weak self] in
-            self?.streamOpened(id, token)
+        try await Self.readStream(streamSession, request, onOpen: { [weak self] time in
+            self?.streamOpened(id, token, time)
         }, onMessage: { [weak self] msg in
             var msg = msg
             msg.serverUrl = serverUrl
@@ -329,32 +359,52 @@ final class SubscriptionManager {
     /// backlog doesn't block the UI.
     private nonisolated static func readStream(
         _ session: URLSession, _ request: URLRequest,
-        onOpen: @MainActor @Sendable () -> Void,
+        onOpen: @MainActor @Sendable (Int64) -> Void,
         onMessage: @MainActor @Sendable (NtfyMessage) -> Void
     ) async throws {
         let (bytes, response) = try await session.bytes(for: request, delegate: RedirectGuard.shared)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NtfyError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else {
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 4096 { break }
+            }
+            throw ServerError(response: http, body: body)
         }
 
         let decoder = JSONDecoder()
-        for try await line in bytes.lines {
+        var line = Data()
+        // Not `bytes.lines`: it also breaks at U+0085 and U+2028, which JSON allows in a text.
+        for try await byte in bytes {
+            guard byte == UInt8(ascii: "\n") else {
+                line.append(byte)
+                continue
+            }
             if Task.isCancelled { break }
-            if line.isEmpty { continue }
-            guard let msg = try? decoder.decode(NtfyMessage.self, from: Data(line.utf8)) else { continue }
+            defer { line.removeAll(keepingCapacity: true) }
+            guard !line.isEmpty, let msg = try? decoder.decode(NtfyMessage.self, from: line) else { continue }
 
             switch msg.event {
-            case "open": await onOpen()
+            case "open": await onOpen(msg.time)
             case "message": await onMessage(msg)
             default: break  // keepalive, poll_request, etc.
             }
         }
     }
 
-    private func streamOpened(_ subId: String, _ token: UUID) {
+    private func streamOpened(_ subId: String, _ token: UUID, _ time: Int64) {
         guard streamTokens[subId] == token else { return }
-        openedStreams.insert(token)
+        let openedAt = time > 0 ? time : Int64(Date().timeIntervalSince1970)
+        openedStreams[token] = openedAt
         setStatus(subId, .connected, nil)
+        // A topic without any message yet has no resume point. Remember the time, or what is
+        // sent while the app is closed is never fetched.
+        if let idx = subscriptions.firstIndex(where: { $0.id == subId }),
+           resumePoint(for: subscriptions[idx]) == nil {
+            subscriptions[idx].lastMessageId = String(openedAt)
+            debouncedSave()
+        }
     }
 
     /// Queues a received message. After a long sleep hundreds arrive at once; adding
@@ -385,7 +435,10 @@ final class SubscriptionManager {
             guard streamTokens[subId] == token,
                   let idx = subs.firstIndex(where: { $0.id == subId }) else { continue }
             if !msg.id.isEmpty {
-                if seenMessageIds.contains(msg.id) || subs[idx].alreadyReceived(time: msg.time) { continue }
+                // Only a replay can bring a message back. One sent with a delay carries the
+                // time it was planned for, which may be older than the newest message.
+                let replayed = msg.time < (openedStreams[token] ?? .max) - 60
+                if seenMessageIds.contains(msg.id) || (replayed && subs[idx].alreadyReceived(time: msg.time)) { continue }
                 seenMessageIds.insert(msg.id)
                 subs[idx].recordReceived(id: msg.id, time: msg.time)
             }
@@ -399,7 +452,12 @@ final class SubscriptionManager {
         }
         guard !fresh.isEmpty else { return }
         subscriptions = subs
-        messages.insert(contentsOf: fresh.reversed(), at: 0)
+        // Newest first, by time: topics catching up side by side used to end up mixed.
+        var history = messages
+        for msg in fresh {
+            history.insert(msg, at: history.firstIndex { $0.time <= msg.time } ?? history.count)
+        }
+        messages = history
         trimHistory()
         debouncedSave()
         if !notify.isEmpty { onMessages?(notify) }
@@ -459,28 +517,18 @@ final class SubscriptionManager {
         messages.removeLast(excess)
     }
 
-    /// Removes only the messages belonging to a specific server+topic.
-    func clearMessages(serverUrl: String, topic: String) {
-        messages.removeAll { m in
-            let match = m.topic == topic && ServerCredential.sameServer(m.serverUrl, serverUrl)
-            if match { seenMessageIds.remove(m.id) }
-            return match
-        }
-        debouncedSave()
+    /// The messages of a topic, newest first.
+    func messages(serverUrl: String, topic: String) -> [NtfyMessage] {
+        messages.filter { $0.topic == topic && ServerCredential.sameServer($0.serverUrl, serverUrl) }
     }
 
-    func deleteMessage(_ message: NtfyMessage) {
-        if let idx = messages.firstIndex(of: message) {
-            seenMessageIds.remove(message.id)
-            messages.remove(at: idx)
-            debouncedSave()
-        }
-    }
-
-    func clearHistory() {
-        messages.removeAll()
-        seenMessageIds.removeAll()
+    /// Removes messages from history. Their ids stay known, so a reconnect can't bring them back.
+    func deleteMessages(_ deleted: [NtfyMessage]) {
+        guard !deleted.isEmpty else { return }
+        let set = Set(deleted)
+        messages.removeAll { set.contains($0) }
         debouncedSave()
+        onDeleted?(deleted)
     }
 
     /// Schedules a write of the history and the subscriptions (which carry the resume
@@ -495,25 +543,13 @@ final class SubscriptionManager {
         saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
-            self.unsavedSince = nil
-            let (messages, persistence) = (self.messages, self.persistence)
-            let saved = Dictionary(self.subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            // Messages first: a resume point saved without its message would lose it.
-            await Task.detached { persistence.saveMessages(messages) }.value
-            // On the main actor like every other write of the topics, and from the current
-            // list: a late background write of an old copy could undo an edit.
-            persistence.saveSubscriptions(self.subscriptions.map { sub in
-                guard let old = saved[sub.id], old.topic == sub.topic, old.serverUrl == sub.serverUrl else { return sub }
-                var sub = sub
-                sub.lastMessageId = old.lastMessageId
-                sub.lastMessageTime = old.lastMessageTime
-                return sub
-            })
+            self.save()
         }
     }
 
-    /// Persists the current history and resume points immediately (e.g. on shutdown).
-    func flush() {
+    /// Persists the current history and resume points (e.g. on shutdown). Written in this
+    /// order: a resume point saved without its message would lose the message.
+    func save() {
         saveTask?.cancel()
         unsavedSince = nil
         persistence.saveMessages(messages)
@@ -541,29 +577,28 @@ final class SubscriptionManager {
         let encodedTopic = o.topic.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? o.topic
         guard let url = URL(string: "\(base)/\(encodedTopic)") else { return (false, String(localized: "Invalid server URL.")) }
 
-        let uploadingFile: Bool
-        var fileData: Data?
-        if let path = o.localFilePath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-            fileData = try? Data(contentsOf: URL(fileURLWithPath: path))
-            uploadingFile = fileData != nil
-        } else {
-            uploadingFile = false
+        let file = o.localFile
+        if let file, !FileManager.default.isReadableFile(atPath: file.path) {
+            // Moved or deleted since it was chosen: don't send the message without it.
+            return (false, String(localized: "The file “\(file.lastPathComponent)” can't be read."))
         }
+        let uploadingFile = file != nil
 
         var request = URLRequest(url: url)
         request.httpMethod = uploadingFile ? "PUT" : "POST"
 
         func header(_ name: String, _ value: String?) {
-            if let value, !value.trimmingCharacters(in: .whitespaces).isEmpty {
-                request.setValue(value, forHTTPHeaderField: name)
+            if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                request.setValue(HeaderText.encode(value), forHTTPHeaderField: name)
             }
         }
 
-        if uploadingFile, let data = fileData {
-            request.httpBody = data
-            let fname = (o.filename?.isEmpty == false ? o.filename : (o.localFilePath as NSString?)?.lastPathComponent)
-            header("Filename", fname)
-            if !o.message.isEmpty { header("Message", o.message) }
+        if let file {
+            header("Filename", o.filename?.isEmpty == false ? o.filename : file.lastPathComponent)
+            // The body is the file, so the text travels in a header, which can't hold a line
+            // break; ntfy turns "\\n" back into one.
+            header("Message", o.message.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\\n"))
         } else {
             request.httpBody = o.message.data(using: .utf8)
             if o.markdown {
@@ -590,20 +625,37 @@ final class SubscriptionManager {
             ?? resolveCredentialHeader(o.serverUrl)
         if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
 
+        // A message scheduled for later is a reminder to oneself: it should notify.
+        let own = own && (o.delay ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         let key = publishKey(o.serverUrl, o.topic)
         if own { beginOwnPublish(key) }
         var publishedId: String?
         defer { if own { endOwnPublish(key, messageId: publishedId) } }
 
         do {
-            let (data, response) = try await publishSession.data(for: request, delegate: RedirectGuard.shared)
-            guard let http = response as? HTTPURLResponse else { return (false, String(localized: "No response.")) }
-            if (200..<300).contains(http.statusCode) {
-                publishedId = (try? JSONDecoder().decode(NtfyMessage.self, from: data))?.id
-                return (true, nil)
+            let (data, response) = if let file {
+                // From disk, piece by piece: reading it first froze the window and took its size in memory.
+                try await publishSession.upload(for: request, fromFile: file, delegate: RedirectGuard.shared)
+            } else {
+                try await publishSession.data(for: request, delegate: RedirectGuard.shared)
             }
-            let body = String(data: data, encoding: .utf8) ?? ""
-            return (false, "HTTP \(http.statusCode): \(truncate(body, 200))")
+            guard let http = response as? HTTPURLResponse else { return (false, String(localized: "No response.")) }
+            guard (200..<300).contains(http.statusCode) else {
+                return (false, ServerError(response: http, body: data).localizedDescription)
+            }
+            // ntfy always answers with the message. Anything else is a web page: an http://
+            // address redirected to https turns the POST into a plain GET.
+            publishedId = (try? JSONDecoder().decode(NtfyMessage.self, from: data))?.id
+            guard publishedId?.isEmpty == false else {
+                return (false, String(localized: "The server didn't confirm the message. Check the server URL: an http:// address may need to be https://."))
+            }
+            return (true, nil)
+        } catch let error as URLError where error.code == .cancelled {
+            return (false, String(localized: "Canceled."))
+        } catch let error as URLError where uploadingFile && error.code == .networkConnectionLost {
+            // Over HTTP/1.1 a server that refuses the size just hangs up.
+            Log.error("An upload was interrupted", error)
+            return (false, String(localized: "The connection closed during the upload. The file may be too large for this server."))
         } catch {
             Log.error("Publishing failed", error)
             return (false, error.localizedDescription)
@@ -647,18 +699,5 @@ final class SubscriptionManager {
             if let header = c.authorizationHeader() { return header }
         }
         return nil
-    }
-
-    private func truncate(_ s: String, _ max: Int) -> String {
-        s.count <= max ? s : String(s.prefix(max)) + "…"
-    }
-}
-
-private enum NtfyError: LocalizedError {
-    case http(Int)
-    var errorDescription: String? {
-        switch self {
-        case .http(let code): return "HTTP \(code)"
-        }
     }
 }

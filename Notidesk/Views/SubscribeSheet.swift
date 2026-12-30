@@ -293,6 +293,8 @@ struct SubscribeSheet: View {
         }
         .buttonStyle(.plain)
         .help(name == nil ? String(localized: "First letter") : name!)
+        .accessibilityLabel(name.map { $0.split(separator: ".").joined(separator: " ") } ?? String(localized: "First letter"))
+        .accessibilityAddTraits(symbol == name ? .isSelected : [])
     }
 
     static func randomTopic() -> String {

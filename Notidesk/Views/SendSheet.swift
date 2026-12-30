@@ -7,13 +7,17 @@ struct SendSheet: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    init(server: String, topic: String?) {
+    init(server: String, topic: String?, file: URL? = nil) {
         _serverUrl = State(initialValue: server.isEmpty ? "https://ntfy.sh" : server)
         _topic = State(initialValue: topic ?? "")
+        _localFile = State(initialValue: file)
     }
 
     @State private var serverUrl: String
     @State private var topic: String
+    /// "Other topic…" is chosen. Kept apart from the text: the fields used to vanish while
+    /// typing a name that matched a subscribed topic.
+    @State private var otherTopic = false
     @State private var title = ""
     @State private var messageText = ""
     @State private var markdown = false
@@ -33,7 +37,8 @@ struct SendSheet: View {
     @State private var publishAnother = false
     @State private var status: String?
     @State private var statusIsError = false
-    @State private var isBusy = false
+    @State private var publishing: Task<Void, Never>?
+    private var isBusy: Bool { publishing != nil }
     @State private var showFileImporter = false
 
     /// Subscribed topics, offered as quick destinations.
@@ -66,6 +71,20 @@ struct SendSheet: View {
                     TextField("Title", text: $title, prompt: Text("Optional"))
                     TextField("Message", text: $messageText, prompt: Text("What happened?"), axis: .vertical)
                         .lineLimit(3...8)
+                    LabeledContent("File") {
+                        HStack {
+                            if let localFile {
+                                Label(localFile.lastPathComponent, systemImage: "paperclip")
+                                    .lineLimit(1).truncationMode(.middle)
+                                Button("Remove") { self.localFile = nil }
+                                    .controlSize(.small)
+                            } else {
+                                Text("Drop a file here").foregroundStyle(.secondary)
+                                Button("Choose File…") { showFileImporter = true }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
                     TextField("Tags", text: $tags, prompt: Text("e.g. warning,backup"))
                     PriorityPicker(priority: $priority)
                     Toggle("Format as Markdown", isOn: $markdown)
@@ -75,7 +94,7 @@ struct SendSheet: View {
                     Toggle("More options", isOn: $showMore.animation())
                 } footer: {
                     if !showMore {
-                        Text("Click link, icon, attachments, email, delayed delivery and action buttons.")
+                        Text("Click link, icon, linked files, email, delayed delivery and action buttons.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -86,19 +105,6 @@ struct SendSheet: View {
                         TextField("Icon URL", text: $iconUrl, prompt: Text("PNG or JPEG"))
                     }
                     Section("Attachment") {
-                        LabeledContent("File") {
-                            HStack {
-                                if let localFile {
-                                    Label(localFile.lastPathComponent, systemImage: "paperclip")
-                                        .lineLimit(1).truncationMode(.middle)
-                                    Button("Remove") { self.localFile = nil }
-                                        .controlSize(.small)
-                                } else {
-                                    Button("Choose File…") { showFileImporter = true }
-                                        .controlSize(.small)
-                                }
-                            }
-                        }
                         if localFile == nil {
                             TextField("Attachment URL", text: $attachUrl, prompt: Text("Or link a file by URL"))
                         }
@@ -119,13 +125,17 @@ struct SendSheet: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-
-                if let status {
-                    Label(status, systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(statusIsError ? .red : Brand.green)
-                }
             }
             .formStyle(.grouped)
+
+            // Below the form, not in it: a problem must be visible without scrolling.
+            if let status {
+                Label(status, systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(statusIsError ? .red : Brand.green)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
 
             HStack {
                 Toggle("Publish another", isOn: $publishAnother)
@@ -145,18 +155,28 @@ struct SendSheet: View {
             .padding(20)
         }
         .frame(width: 540, height: showMore ? 720 : 560)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
-            if case .success(let url) = result {
+        // `.data` leaves out folders and packages, which can't be uploaded.
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.data]) { result in
+            if case .success(let url) = result { localFile = url }
+        }
+        .fileDrop { result in
+            switch result {
+            case .success(let url):
                 localFile = url
-                if attachFilename.isEmpty { attachFilename = url.lastPathComponent }
+                status = nil
+            case .failure(let error):
+                statusIsError = true
+                status = error.localizedDescription
             }
         }
+        // "Cancel" while a file is on its way stops the upload.
+        .onDisappear { publishing?.cancel() }
     }
 
     // MARK: - Destination
 
     private var selectedDestination: Subscription? {
-        destinations.first {
+        otherTopic ? nil : destinations.first {
             $0.topic == topic && ServerCredential.sameServer($0.serverUrl, serverUrl)
         }
     }
@@ -166,9 +186,11 @@ struct SendSheet: View {
             get: { selectedDestination?.id },
             set: { id in
                 if let id, let sub = destinations.first(where: { $0.id == id }) {
+                    otherTopic = false
                     serverUrl = sub.serverUrl
                     topic = sub.topic
                 } else {
+                    otherTopic = true
                     topic = ""
                     serverUrl = app.settings.defaultServerUrl
                 }
@@ -178,55 +200,42 @@ struct SendSheet: View {
     // MARK: - Publishing
 
     private func publish() {
+        guard !isBusy else { return }
         status = nil
         let server = serverUrl.trimmingCharacters(in: .whitespaces)
         let topicTrimmed = topic.trimmingCharacters(in: .whitespaces)
-        guard server.hasPrefix("http://") || server.hasPrefix("https://") else {
+        guard MessageLinks.webURL(server) != nil else {
             fail("Enter a server URL that starts with https:// or http://."); return
         }
         guard !topicTrimmed.isEmpty else { fail("Choose or enter a topic."); return }
 
-        // Read the chosen file now, while we still have sandbox access to it.
-        var filePath: String?
-        if let localFile {
-            let access = localFile.startAccessingSecurityScopedResource()
-            defer { if access { localFile.stopAccessingSecurityScopedResource() } }
-            let copy = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-                .appendingPathComponent(localFile.lastPathComponent)
-            do {
-                try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(),
-                                                        withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: localFile, to: copy)
-                filePath = copy.path
-            } catch {
-                fail("Couldn't read the file: \(error.localizedDescription)"); return
-            }
+        let file = localFile
+        // Also for "Other topic…": a topic's own sign-in counts however it was entered.
+        let sub = destinations.first {
+            $0.topic == topicTrimmed && ServerCredential.sameServer($0.serverUrl, server)
         }
-
-        let sub = selectedDestination
         let options = PublishOptions(
             serverUrl: server, topic: topicTrimmed, message: messageText,
             title: nilIfBlank(title), priority: priority, tags: nilIfBlank(tags),
             markdown: markdown, click: nilIfBlank(clickUrl),
-            attachUrl: filePath == nil ? nilIfBlank(attachUrl) : nil,
-            filename: nilIfBlank(attachFilename), localFilePath: filePath,
+            attachUrl: file == nil ? nilIfBlank(attachUrl) : nil,
+            filename: nilIfBlank(attachFilename), localFile: file,
             email: nilIfBlank(email), delay: nilIfBlank(delay),
             icon: nilIfBlank(iconUrl), actions: nilIfBlank(actions),
             authMode: sub?.authMode ?? .none,
             token: sub?.token, username: sub?.username, password: sub?.password)
 
-        isBusy = true
-        Task {
+        publishing = Task {
+            let access = file?.startAccessingSecurityScopedResource() == true
             let (success, err) = await app.manager.publish(options)
-            isBusy = false
-            if let filePath { try? FileManager.default.removeItem(atPath: filePath) }
+            if access { file?.stopAccessingSecurityScopedResource() }
+            publishing = nil
             if !success {
                 fail("Couldn't publish: \(err ?? String(localized: "unknown error"))")
             } else if publishAnother {
                 statusIsError = false
                 status = String(localized: "Published to \(topicTrimmed).")
-                messageText = ""; title = ""; localFile = nil; attachFilename = ""
+                messageText = ""; title = ""; localFile = nil; attachFilename = ""; attachUrl = ""
             } else {
                 dismiss()
             }

@@ -25,7 +25,7 @@ enum Log {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         } catch {
-            NSLog("Notidesk: no log folder: \(error.localizedDescription)")
+            NSLog("%@", "Notidesk: no log folder: \(error.localizedDescription)")
             return nil
         }
     }()
@@ -66,6 +66,7 @@ enum Log {
     /// Domain and code of an error and its cause. Only network errors keep their text and
     /// server name: other descriptions can quote file names, and `userInfo` whole links.
     private static func describe(_ error: Error) -> String {
+        if let refused = error as? ServerError { return "HTTP \(refused.status)" }
         let e = error as NSError
         var text = "\(e.domain) \(e.code)"
         if e.domain == NSURLErrorDomain {

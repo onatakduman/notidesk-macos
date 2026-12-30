@@ -21,7 +21,7 @@ struct PublishOptions {
     /// Override/derived filename (X-Filename).
     var filename: String?
     /// Local file to upload via PUT (the file becomes the body).
-    var localFilePath: String?
+    var localFile: URL?
     /// Forward a copy to this email address (X-Email).
     var email: String?
     /// Delayed delivery: a duration ("30min"), timestamp, or natural language (X-Delay).

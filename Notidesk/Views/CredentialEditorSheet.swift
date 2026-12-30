@@ -67,11 +67,16 @@ struct CredentialEditorSheet: View {
                         SecureField("Password", text: $password, prompt: Text("Required"))
                     }
                 }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                }
             }
             .formStyle(.grouped)
+
+            // Not in the form: in the small Settings window it was below the visible part.
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
 
             HStack {
                 Spacer()
@@ -90,7 +95,7 @@ struct CredentialEditorSheet: View {
         var serverTrimmed = server.trimmingCharacters(in: .whitespaces)
         if serverTrimmed.isEmpty { serverTrimmed = app.settings.defaultServerUrl }
         if serverTrimmed.hasSuffix("/") { serverTrimmed.removeLast() }
-        guard serverTrimmed.hasPrefix("http://") || serverTrimmed.hasPrefix("https://") else {
+        guard MessageLinks.webURL(serverTrimmed) != nil else {
             error = String(localized: "The server must start with https:// or http://.")
             return
         }
@@ -112,20 +117,17 @@ struct CredentialEditorSheet: View {
         let userValue = authMode == .usernamePassword ? username.trimmingCharacters(in: .whitespaces) : ""
         let passValue = authMode == .usernamePassword ? password : ""
 
+        let account = ServerCredential(
+            id: editing?.id ?? UUID().uuidString, serverUrl: serverTrimmed, authMode: authMode,
+            token: tokenValue, username: userValue, password: passValue)
         app.updateSettings { settings in
-            if let existing = editing,
-               let idx = settings.credentials.firstIndex(where: { $0.id == existing.id }) {
-                settings.credentials[idx].serverUrl = serverTrimmed
-                settings.credentials[idx].authMode = authMode
-                settings.credentials[idx].token = tokenValue
-                settings.credentials[idx].username = userValue
-                settings.credentials[idx].password = passValue
+            if let idx = settings.credentials.firstIndex(where: { $0.id == account.id }) {
+                settings.credentials[idx] = account
             } else {
-                settings.credentials.append(ServerCredential(
-                    serverUrl: serverTrimmed, authMode: authMode,
-                    token: tokenValue, username: userValue, password: passValue))
+                settings.credentials.append(account)
             }
         }
+        app.manager.updateSignIn(from: editing ?? account, to: account)
         dismiss()
     }
 }
